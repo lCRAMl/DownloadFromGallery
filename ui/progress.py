@@ -210,6 +210,11 @@ class ProgressPanel(QWidget):
             bar.setValue(0)
         self.detail_label.setText("")
 
+    def set_headline(self, text: str) -> None:
+        """Kopfzeile des Gesamtfortschritts, z.B. beim Laden der Struktur."""
+        self.album_label.setText(text)
+        self.album_label.setToolTip("")
+
     def finish(self, text: str) -> None:
         """Nach dem Lauf: Slots wieder frei, Gesamtstand bleibt stehen."""
         self.album_label.setText(text)

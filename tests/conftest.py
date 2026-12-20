@@ -29,10 +29,12 @@ def make_jpeg(seed: int, size: int = 48) -> bytes:
 class FakeGallery:
     """Eine kleine Coppermine-Gallery unter /gallery/.
 
-    index.php → Kategorie "Cat One" → Album 1 mit den Bildern pids.
+    index.php → Kategorie "Cat One" → Album 1 ("Album One") mit den Bildern
+    pids, dazu die Alben aus extra_albums (id → pids, Name "Album <id>").
     images: Verhalten je pid – "ok", "404", "html", "slow", "503-once".
     """
     pids: list[int] = field(default_factory=lambda: [1, 2, 3, 4, 5, 6])
+    extra_albums: dict[int, list[int]] = field(default_factory=dict)
     per_page: int = 4
     images: dict[int, str] = field(default_factory=dict)
     resolve_delay: float = 0.0
@@ -78,17 +80,25 @@ def _handler_for(site: FakeGallery):
             if path == "/gallery/index.php" and "cat" not in q:
                 return self._send(200, b'<span class="catlink"><a href="index.php?cat=1">Cat One</a></span>')
             if path == "/gallery/index.php":
-                return self._send(200, b'<table><tr><td class="tableh2"><span class="alblink">'
-                                       b'<a href="thumbnails.php?album=1">Album One</a></span></td></tr></table>')
+                names = {1: "Album One", **{a: f"Album {a}" for a in site.extra_albums}}
+                rows = "".join(
+                    f'<tr><td class="tableh2"><span class="alblink">'
+                    f'<a href="thumbnails.php?album={a}">{name}</a></span></td></tr>'
+                    for a, name in names.items()
+                )
+                return self._send(200, f"<table>{rows}</table>".encode())
             if path == "/gallery/thumbnails.php":
+                album = int(q.get("album", 1))
+                pids = site.pids if album == 1 else site.extra_albums.get(album, [])
                 page = int(q.get("page", 1))
-                pages = max(1, -(-len(site.pids) // site.per_page))
-                chunk = site.pids[(page - 1) * site.per_page: page * site.per_page]
+                pages = max(1, -(-len(pids) // site.per_page))
+                chunk = pids[(page - 1) * site.per_page: page * site.per_page]
                 cells = "".join(
                     f'<td class="thumbnails"><a href="displayimage.php?pid={p}">'
                     f'<img src="albums/a/thumb_{p}.jpg"></a></td>' for p in chunk
                 )
-                nav = "".join(f'<a href="thumbnails.php?album=1&page={n}">{n}</a>' for n in range(1, pages + 1))
+                nav = "".join(f'<a href="thumbnails.php?album={album}&page={n}">{n}</a>'
+                              for n in range(1, pages + 1))
                 return self._send(200, f"<table><tr>{cells}</tr></table>{nav}".encode())
             if path == "/gallery/displayimage.php":
                 if site.resolve_delay:

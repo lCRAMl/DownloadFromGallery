@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from PyQt6.QtCore import Qt
 
 from core.build_info import BuildInfo
 from core.config import AppConfig
@@ -39,11 +40,16 @@ def test_window_shows_config_values(qtbot, tmp_path):
     assert settings.parallel == 6 and settings.is_full_gallery
 
 
-def test_start_without_url_does_not_run(window):
+def test_load_without_url_does_not_run(window):
     window.url_input.setText("")
-    window._on_start_clicked()
+    window._on_load_clicked()
     assert not window.is_running()
     assert "URL" in window.status.text()
+
+
+def test_download_is_locked_until_a_structure_is_loaded(window):
+    assert not window.download_btn.isEnabled()
+    assert "Struktur laden" in window.download_btn.toolTip()
 
 
 def test_slots_follow_the_events(window):
@@ -108,8 +114,8 @@ def test_coalesce_does_not_merge_progress_across_albums():
 
 def test_tree_marks_albums(window):
     r = window._reporter
-    done = AlbumInfo("Done", "u", Path("a"), ["Cat"])
-    broken = AlbumInfo("Broken", "u", Path("b"), ["Cat", "Sub"])
+    done = AlbumInfo("Done", "a", Path("a"), ["Cat"])
+    broken = AlbumInfo("Broken", "b", Path("b"), ["Cat", "Sub"])
     r.album_found(done)
     r.album_found(broken)
     r.album_started(done, 1, 2)
@@ -134,45 +140,116 @@ def test_close_while_idle_saves_config(window, tmp_path):
     assert AppConfig(tmp_path / "config.ini").url == "https://www.example.org/photo/thumbnails.php?album=4"
 
 
-def test_full_run_through_the_window(gallery, qtbot, tmp_path):
+def _window_for(gallery, qtbot, tmp_path, url):
     from ui.ui import MainWindow
 
     config = AppConfig(tmp_path / "config.ini")
     config.download_delay_s = 0
     w = MainWindow(config, BuildInfo("Gallery Downloader", "dev", "", "", ""))
     qtbot.addWidget(w)
-    w.url_input.setText(gallery.album_url)
+    w.url_input.setText(url)
     w.dest_input.setText(str(tmp_path / "out"))
     w.parallel_spin.setValue(2)
+    return w
 
-    w._on_start_clicked()
-    assert w.is_running() and w.start_btn.is_busy()
+
+def _load(w, qtbot):
+    w._on_load_clicked()
+    assert w.is_running() and w.load_btn.is_busy() and not w.download_btn.isEnabled()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=20000)
+    w._pump()
+    qtbot.wait(20)          # Zählung der Auswahl läuft über die Ereignisschleife
+
+
+def test_load_then_download_through_the_window(gallery, qtbot, tmp_path):
+    gallery.extra_albums = {2: [101, 102]}
+    w = _window_for(gallery, qtbot, tmp_path, gallery.index_url)
+
+    _load(w, qtbot)
+    assert not list((tmp_path / "out").rglob("*.jpg"))      # Laden lädt nichts herunter
+    assert w.tree.album_count() == 2
+    assert w.download_btn.isEnabled()
+    assert w.selection_label.text() == "2 von 2 Alben gewählt"
+    assert w.status.text().startswith("Struktur geladen: 2 Alben, 2 gewählt")
+
+    w.tree._album_items[gallery.album_url].setCheckState(0, Qt.CheckState.Unchecked)
+    qtbot.wait(20)
+    assert w.selection_label.text() == "1 von 2 Alben gewählt"
+
+    w._on_download_clicked()
+    assert w.download_btn.is_busy() and not w.load_btn.isEnabled()
+    assert not (w.tree._album_items[gallery.album_url].flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    qtbot.waitUntil(lambda: w._worker is None, timeout=20000)
+
+    assert not (tmp_path / "out" / "Cat One" / "Album One").exists()
+    assert len(list((tmp_path / "out" / "Cat One" / "Album 2").glob("*.jpg"))) == 2
+    assert w.status.text() == "Download fertig"
+    assert "✅ Fertig." in w.log.toPlainText()
+    album2 = w.tree._album_items[f"{gallery.base_url}/gallery/thumbnails.php?album=2"]
+    assert album2.text(0).startswith("✓")
+    assert album2.checkState(0) == Qt.CheckState.Unchecked      # fertig → abgewählt
+    assert album2.flags() & Qt.ItemFlag.ItemIsUserCheckable     # wieder wählbar
+
+
+def test_changing_url_after_loading_locks_download(gallery, qtbot, tmp_path):
+    w = _window_for(gallery, qtbot, tmp_path, gallery.album_url)
+    _load(w, qtbot)
+    assert w.download_btn.isEnabled()
+
+    w.url_input.setText(gallery.album_url + "&x=1")
+    assert not w.download_btn.isEnabled() and "neu laden" in w.download_btn.toolTip()
+    w.url_input.setText(gallery.album_url)
+    assert w.download_btn.isEnabled()
+
+    w.tree.select("none")
+    qtbot.wait(20)
+    assert not w.download_btn.isEnabled()
+
+
+def test_album_mode_load_then_download(gallery, qtbot, tmp_path):
+    w = _window_for(gallery, qtbot, tmp_path, gallery.album_url)
+    _load(w, qtbot)
+    w._on_download_clicked()
     qtbot.waitUntil(lambda: w._worker is None, timeout=20000)
 
     assert len(list((tmp_path / "out").glob("img_*.jpg"))) == 6
     assert w.progress_panel.files_bar.value() == 6
-    assert not w.start_btn.is_busy() and w.status.text() == "Fertig"
-    assert "✅ Fertig." in w.log.toPlainText()
 
 
-def test_stop_button_ends_the_run(gallery, qtbot, tmp_path):
-    from ui.ui import MainWindow
-
+def test_stop_button_ends_the_download(gallery, qtbot, tmp_path):
     gallery.pids = [1]
     gallery.images = {1: "slow"}
-    w = MainWindow(AppConfig(tmp_path / "config.ini"), BuildInfo("Gallery Downloader", "dev", "", "", ""))
-    qtbot.addWidget(w)
-    w.url_input.setText(gallery.album_url)
-    w.dest_input.setText(str(tmp_path / "out"))
+    w = _window_for(gallery, qtbot, tmp_path, gallery.album_url)
+    _load(w, qtbot)
 
-    w._on_start_clicked()
+    w._on_download_clicked()
     qtbot.waitUntil(lambda: "startet" in w.progress_panel.slots[0].label.text()
                     or "KB" in w.progress_panel.slots[0].label.text(), timeout=10000)
-    w._on_start_clicked()                       # jetzt Stopp
+    w._on_download_clicked()                    # jetzt Stopp
     qtbot.waitUntil(lambda: w._worker is None, timeout=4000)
 
-    assert w.status.text() == "Abgebrochen"
+    assert w.status.text() == "Download abgebrochen"
     assert not list((tmp_path / "out").glob("*.part"))
+    assert w.download_btn.isEnabled()           # Struktur gilt weiter
+
+
+def test_category_checkbox_selects_its_albums(window):
+    r = window._reporter
+    for i in range(3):
+        r.album_found(AlbumInfo(f"A{i}", f"u{i}", Path(f"a{i}"), ["Kat", "Sub"]))
+    r.album_found(AlbumInfo("Fertig", "u9", Path("a9"), ["Kat"], status="skip"))
+    window._pump()
+
+    tree = window.tree
+    kat = tree._node_cache[("Kat",)]
+    assert kat.checkState(0) == Qt.CheckState.PartiallyChecked   # das fertige Album ist nicht gewählt
+    kat.setCheckState(0, Qt.CheckState.Checked)
+    assert len(tree.selected_albums()) == 4
+    tree._node_cache[("Kat", "Sub")].setCheckState(0, Qt.CheckState.Unchecked)
+    assert [a.name for a in tree.selected_albums()] == ["Fertig"]
+
+    tree.select("pending")
+    assert [a.name for a in tree.selected_albums()] == ["A0", "A1", "A2"]
 
 
 # ---- Leerraum, Log, Baum ------------------------------------------------------
@@ -240,6 +317,8 @@ def test_log_resumes_following_after_a_while(qtbot, monkeypatch):
 
 
 def _visible(tree, item) -> bool:
+    from PyQt6.QtWidgets import QApplication
+    QApplication.processEvents()        # der Baum scrollt beim nächsten Durchlauf
     return tree.viewport().rect().intersects(tree.visualItemRect(item))
 
 
@@ -250,7 +329,7 @@ def test_tree_shows_the_category_being_crawled(window):
     for c in range(8):
         r.category_started([f"Kat {c}"])
         for a in range(10):
-            r.album_found(AlbumInfo(f"A{c}-{a}", "u", Path(f"k{c}/a{a}"), [f"Kat {c}"]))
+            r.album_found(AlbumInfo(f"A{c}-{a}", f"k{c}/a{a}", Path(f"k{c}/a{a}"), [f"Kat {c}"]))
     r.category_started(["Kat 7", "Unterkategorie"])
     window._pump()
 
@@ -263,7 +342,7 @@ def test_tree_shows_the_active_album_even_after_scrolling_away(window):
     window.resize(1080, 600)
     window.show()
     r = window._reporter
-    albums = [AlbumInfo(f"A{i}", "u", Path(f"a{i}"), [f"Kat {i // 10}"]) for i in range(80)]
+    albums = [AlbumInfo(f"A{i}", f"a{i}", Path(f"a{i}"), [f"Kat {i // 10}"]) for i in range(80)]
     for album in albums:
         r.album_found(album)
     window._pump()
@@ -281,10 +360,10 @@ def test_album_mode_puts_the_album_into_the_tree(gallery, reporter, tmp_path):
     import asyncio
 
     from core.models import JobSettings
-    from core.runner import run_job
+    from core.runner import load_structure
 
     settings = JobSettings(url=gallery.album_url, dest=tmp_path / "Mein Album", download_delay_s=0)
-    asyncio.run(run_job(settings, reporter, asyncio.Event()))
+    asyncio.run(load_structure(settings, reporter, asyncio.Event()))
 
     found = reporter.names("album_found")
     assert [e[1].dest_folder for e in found] == [tmp_path / "Mein Album"]

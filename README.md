@@ -17,7 +17,7 @@ core/                    Programmlogik, ohne Qt
   paths.py               Pfade zu config.ini und Ressourcen (Quellcode vs. EXE)
   build_info.py          Name, Version, Commit (aus build_version.py)
   models.py              AlbumInfo, JobSettings, AlbumProgress, Reporter (Meldungen eines Laufs)
-  runner.py              Ein Lauf: Clients aufbauen, Gallery oder Album, Abbruch
+  runner.py              Die zwei Läufe: Struktur laden, ausgewählte Alben herunterladen
   crawler.py             Kategorien/Alben ab index.php, Display-Seiten eines Albums
   resolver.py            Display-Seite → URL des Vollbilds
   downloader.py          Album herunterladen: Auflösen und Laden gleichzeitig, Slots, Wiederholungen
@@ -30,10 +30,10 @@ ui/                      Qt-Oberfläche
   ui.py                  Hauptfenster (MainWindow), Farbschema
   controls.py            Bedienelemente aus qt-controls-pyrs, für dieses Programm eingestellt
   progress.py            Gesamtfortschritt und ein Balken je Download-Slot
-  tree.py                Gallery-Struktur als Baum
+  tree.py                Gallery-Struktur als Baum mit Häkchen zur Auswahl
   logview.py             Farbiges Log
   splash.py              Splash hinter dem ℹ-Knopf (Paket qt_splash)
-  workers.py             DownloadThread und der Weg der Meldungen ins Fenster
+  workers.py             JobThread und der Weg der Meldungen ins Fenster
 
 assets/                  Icon
 tests/                   pytest-Tests (mit kleinem Coppermine-Testserver)
@@ -69,6 +69,28 @@ gefunden, braucht also die editierbare Installation. Welches Video, steht in
 python DownloadFromGallery.py
 ```
 
+## Bedienung
+
+1. **📂 Struktur laden** – liest Kategorien und Alben der Gallery (bei
+   `index.php`) und zeigt sie rechts im Baum. Heruntergeladen wird dabei nichts.
+   Bei einer `thumbnails.php`-URL erscheint das eine Album, ohne Netzzugriff.
+2. **Auswählen** – jedes Album und jede Kategorie hat ein Häkchen; eine
+   Kategorie hakt alle Alben darunter an oder ab. Vorausgewählt sind neue und
+   unvollständige Alben, fertige (`.complete`) nicht. Darunter: *Alle*,
+   *Keine*, *Neue + unvollständige* und die Anzahl der gewählten Alben.
+3. **⬇ Download** – lädt die angehakten Alben. Der Knopf ist erst frei, wenn
+   die Struktur zur aktuellen URL und zum aktuellen Zielordner geladen und
+   mindestens ein Album angehakt ist; nach einer Änderung von URL oder
+   Zielordner muss neu geladen werden. Fertig geladene Alben werden danach
+   abgewählt, ein zweiter Download holt also nur noch den Rest.
+
+Solange ein Lauf läuft, wird sein Knopf zu **⏹ Stopp**, der andere ist
+gesperrt, und die Häkchen lassen sich nicht ändern. Auch ein abgebrochenes
+Laden lässt sich herunterladen – mit dem, was bis dahin gefunden wurde.
+
+Ein fertiges Album, das man wieder anhakt, wird erneut geprüft: Seine
+Display-Seiten werden aufgelöst, vorhandene Dateien übersprungen.
+
 ## Ablauf eines Albums
 
 1. Alle Thumbnail-Seiten laden und die Display-Seiten (`displayimage.php?pid=…`) sammeln.
@@ -79,7 +101,7 @@ python DownloadFromGallery.py
 3. Jedes Bild landet erst als `.part`-Datei und wird nach der Bildprüfung
    umbenannt. Nach einem Abbruch liegt also nie eine halbe Bilddatei herum.
 4. Sind alle gefundenen Bilder da, bekommt der Ordner eine `.complete`-Datei und
-   wird beim nächsten Lauf übersprungen.
+   ist beim nächsten Laden nicht mehr vorausgewählt.
 
 Wiederholungen: Vorübergehende Fehler (Verbindung, Timeout, HTTP 5xx/429,
 Datenbank-Überlastung) bis zu 20-mal mit 15 s, 30 s … bis 300 s Pause.
@@ -126,7 +148,7 @@ Projektordner nach `output/`. Sie ist nicht im Repository.
 | `[Download]` | `url`, `dest_folder`, `prefix`                                  | Zuletzt benutzte URL, Zielordner, Datei-Prefix (Album-Modus) |
 |              | `parallel`, `resolve_parallel`                                  | Parallele Downloads (1–20, Standard 6), parallele URL-Auflösung (1–10) |
 |              | `download_delay_s`, `rate_limit_s`                              | Pause je Slot nach einem Bild; Rate-Limiter (0 = aus) |
-|              | `verify_ssl`, `dry_run`                                         | SSL prüfen; nur crawlen                              |
+|              | `verify_ssl`                                                    | SSL-Zertifikate prüfen                               |
 | `[Proxy]`    | `proxy_url`, `flaresolverr_url`, `flaresolverr_hybrid`          | HTTP-/SOCKS-Proxy, FlareSolverr-API, Hybrid-Modus    |
 | `[Splash]`   | `font_family`, `font_size_pt`, `text_color`, `outline_color`    | Schrift im Splash; leere Schriftart = Systemschrift  |
 

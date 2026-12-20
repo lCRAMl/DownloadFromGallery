@@ -35,7 +35,6 @@ class AppConfig:
     DEFAULT_DOWNLOAD_DELAY_S: int = 1    # Pause je Download-Slot nach einem Bild
     DEFAULT_RATE_LIMIT_S: float = 0.0    # 0 = Rate-Limiter aus
     DEFAULT_VERIFY_SSL: bool = True
-    DEFAULT_DRY_RUN: bool = False
 
     DEFAULT_PROXY_URL: str = ""
     DEFAULT_FLARESOLVERR_URL: str = ""
@@ -67,7 +66,6 @@ class AppConfig:
         self.download_delay_s: int = self.DEFAULT_DOWNLOAD_DELAY_S
         self.rate_limit_s: float = self.DEFAULT_RATE_LIMIT_S
         self.verify_ssl: bool = self.DEFAULT_VERIFY_SSL
-        self.dry_run: bool = self.DEFAULT_DRY_RUN
 
         self.proxy_url: str = self.DEFAULT_PROXY_URL
         self.flaresolverr_url: str = self.DEFAULT_FLARESOLVERR_URL
@@ -114,7 +112,6 @@ class AppConfig:
                 "download_delay_s": str(self.download_delay_s),
                 "rate_limit_s": f"{self.rate_limit_s:g}",
                 "verify_ssl": str(self.verify_ssl),
-                "dry_run": str(self.dry_run),
             },
             self.SECTION_PROXY: {
                 "proxy_url": self.proxy_url,
@@ -190,7 +187,6 @@ class AppConfig:
             s, "rate_limit_s", self.DEFAULT_RATE_LIMIT_S, self.RATE_LIMIT_RANGE
         )
         self.verify_ssl = self._get_bool(s, "verify_ssl", self.DEFAULT_VERIFY_SSL)
-        self.dry_run = self._get_bool(s, "dry_run", self.DEFAULT_DRY_RUN)
 
     def _parse_proxy(self) -> None:
         s = self.SECTION_PROXY

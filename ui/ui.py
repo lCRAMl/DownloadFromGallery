@@ -1,9 +1,16 @@
 # ui.py
 #
-# Das Hauptfenster: Einstellungen in Reitern, Start/Stopp, Fortschritt mit
-# einem Balken je Download-Slot, Log; rechts die Gallery-Struktur.
+# Das Hauptfenster: Einstellungen in Reitern, die Knöpfe "Struktur laden" und
+# "Download", Fortschritt mit einem Balken je Download-Slot, Log; rechts die
+# Gallery-Struktur, in der man auswählt, was heruntergeladen wird.
+#
+# Ablauf: 1. Struktur laden – Kategorien und Alben erscheinen im Baum, neue
+# und unvollständige sind angehakt. 2. Auswahl anpassen. 3. Download holt die
+# angehakten Alben. Download ist erst frei, wenn die Struktur zur aktuellen
+# URL und zum aktuellen Zielordner geladen und etwas angehakt ist.
+#
 # Die eigentliche Arbeit steckt in core/; das Fenster sammelt die Eingaben,
-# startet den DownloadThread und zeigt, was er meldet.
+# startet einen JobThread und zeigt, was er meldet.
 
 from __future__ import annotations
 
@@ -29,11 +36,12 @@ from ui.logview import LogView
 from ui.progress import ProgressPanel
 from ui.splash import build_splash_config, show_splash
 from ui.tree import LEGEND, GalleryTreeWidget
-from ui.workers import DownloadThread, QueueReporter, coalesce
+from ui.workers import JobThread, QueueReporter, coalesce
 
 ICON_PATH = "assets/fotostapel.ico"
 
-START_TEXT = "▶  Start"
+LOAD_TEXT = "📂  Struktur laden"
+DOWNLOAD_TEXT = "⬇  Download"
 STOP_TEXT = "⏹  Stopp"
 STOPPING_TEXT = "Wird gestoppt …"
 
@@ -94,7 +102,12 @@ class MainWindow(QWidget):
         self.build_info = build_info
 
         self._reporter = QueueReporter()
-        self._worker: DownloadThread | None = None
+        self._worker: JobThread | None = None
+        self._active_btn: StartButton | None = None
+        # (URL, Zielordner), zu denen die Struktur im Baum gehört; None = keine
+        self._loaded_for: tuple[str, str] | None = None
+        self._loading_for: tuple[str, str] | None = None
+        self._load_counts = [0, 0]          # Kategorien, Alben beim Laden
         self._stopping = False
         self._close_when_stopped = False
         self._aborted_by_errors = False
@@ -105,6 +118,13 @@ class MainWindow(QWidget):
 
         self._build_ui()
         self._load_config()
+        # Ändert sich URL oder Zielordner, passt die geladene Struktur nicht mehr
+        self.url_input.textChanged.connect(self._update_download_button)
+        self.dest_input.textChanged.connect(self._update_download_button)
+        self._update_download_button()
+        # So viele Slots, wie Downloads parallel laufen
+        self.progress_panel.set_slot_count(self.parallel_spin.value())
+        self.parallel_spin.valueChanged.connect(self._on_parallel_changed)
 
         self._pump_timer = QTimer(self)
         self._pump_timer.setInterval(PUMP_INTERVAL_MS)
@@ -139,14 +159,20 @@ class MainWindow(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(0)
-        self.start_btn = StartButton(START_TEXT)
-        self.start_btn.setBusyText(STOP_TEXT)
-        self.start_btn.clicked.connect(self._on_start_clicked)
+        self.load_btn = StartButton(LOAD_TEXT)
+        self.load_btn.setBusyText(STOP_TEXT)
+        self.load_btn.setToolTip("Kategorien und Alben laden, ohne etwas herunterzuladen.\n"
+                                 "Danach im Baum rechts auswählen, was heruntergeladen wird.")
+        self.load_btn.clicked.connect(self._on_load_clicked)
+        self.download_btn = StartButton(DOWNLOAD_TEXT)
+        self.download_btn.setBusyText(STOP_TEXT)
+        self.download_btn.clicked.connect(self._on_download_clicked)
         self.info_btn = InfoButton("ℹ")
         self.info_btn.setBusyText("ℹ")
         self.info_btn.setToolTip("Info / About")
         self.info_btn.clicked.connect(self._show_splash)
-        btn_row.addWidget(self.start_btn, 1)
+        btn_row.addWidget(self.load_btn, 1)
+        btn_row.addWidget(self.download_btn, 1)
         btn_row.addWidget(self.info_btn)
         lv.addLayout(btn_row)
 
@@ -167,7 +193,28 @@ class MainWindow(QWidget):
         tree_group = Group("Gallery-Struktur")
         tree_layout = QVBoxLayout(tree_group)
         self.tree = GalleryTreeWidget()
+        self.tree.selection_changed.connect(self._on_selection_changed)
         tree_layout.addWidget(self.tree, 1)
+
+        select_row = QHBoxLayout()
+        select_row.setSpacing(4)
+        self.select_buttons: list[SmallButton] = []
+        for text, which, tip in [
+            ("Alle", "all", "Alle Alben anhaken"),
+            ("Keine", "none", "Alle Häkchen entfernen"),
+            ("Neue + unvollständige", "pending", "Nur Alben anhaken, die neu oder noch nicht vollständig sind"),
+        ]:
+            btn = SmallButton(text)
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _checked=False, w=which: self.tree.select(w))
+            select_row.addWidget(btn)
+            self.select_buttons.append(btn)
+        select_row.addStretch()
+        self.selection_label = QLabel("")
+        self.selection_label.setStyleSheet("color:#9aa4b0; font-size:11px;")
+        select_row.addWidget(self.selection_label)
+        tree_layout.addLayout(select_row)
+
         legend_row = QHBoxLayout()
         for color, text in LEGEND:
             dot = QLabel("●")
@@ -267,10 +314,7 @@ class MainWindow(QWidget):
         check_row = QHBoxLayout()
         check_row.setSpacing(24)
         self.ssl_check = OptionCheckBox("SSL verifizieren")
-        self.dryrun_check = OptionCheckBox("Dry-Run")
-        self.dryrun_check.setToolTip("Nur crawlen, nichts herunterladen")
         check_row.addWidget(self.ssl_check)
-        check_row.addWidget(self.dryrun_check)
         check_row.addStretch()
         lay.addSpacing(6)
         lay.addLayout(check_row)
@@ -361,7 +405,6 @@ class MainWindow(QWidget):
         self.delay_spin.setValue(c.download_delay_s)
         self.rl_spin.setValue(c.rate_limit_s)
         self.ssl_check.setChecked(c.verify_ssl)
-        self.dryrun_check.setChecked(c.dry_run)
         self.proxy_input.setText(c.proxy_url)
         self.flaresolverr_input.setText(c.flaresolverr_url)
         self.fs_hybrid_check.setChecked(c.flaresolverr_hybrid)
@@ -376,7 +419,6 @@ class MainWindow(QWidget):
         c.download_delay_s = self.delay_spin.value()
         c.rate_limit_s = self.rl_spin.value()
         c.verify_ssl = self.ssl_check.isChecked()
-        c.dry_run = self.dryrun_check.isChecked()
         c.proxy_url = self.proxy_input.text().strip()
         c.flaresolverr_url = self.flaresolverr_input.text().strip()
         c.flaresolverr_hybrid = self.fs_hybrid_check.isChecked()
@@ -396,7 +438,6 @@ class MainWindow(QWidget):
             download_delay_s=float(self.delay_spin.value()),
             rate_limit_s=float(self.rl_spin.value()),
             verify_ssl=self.ssl_check.isChecked(),
-            dry_run=self.dryrun_check.isChecked(),
             proxy_url=self.proxy_input.text().strip(),
             flaresolverr_url=self.flaresolverr_input.text().strip(),
             flaresolverr_hybrid=self.fs_hybrid_check.isChecked(),
@@ -408,81 +449,176 @@ class MainWindow(QWidget):
             self.dest_input.setText(folder)
 
     # ------------------------------------------------------------------
-    # Start / Stopp
+    # Struktur laden / Download / Stopp
     # ------------------------------------------------------------------
 
     def is_running(self) -> bool:
         return self._worker is not None and self._worker.isRunning()
 
-    def _on_start_clicked(self) -> None:
+    def _structure_key(self) -> tuple[str, str]:
+        """Wozu eine geladene Struktur passt: URL und Zielordner."""
+        return self.url_input.text().strip(), self.dest_input.text().strip()
+
+    def _on_load_clicked(self) -> None:
         if self.is_running():
             self._stop()
         else:
-            self._start()
+            self._start_load()
 
-    def _start(self) -> None:
+    def _on_download_clicked(self) -> None:
+        if self.is_running():
+            self._stop()
+        else:
+            self._start_download()
+
+    def _checked_settings(self) -> JobSettings | None:
         settings = self.job_settings()
         if not settings.url:
             self.status.show_message("Bitte eine URL eingeben.", "warning")
-            return
+            return None
         if not self.dest_input.text().strip():
             self.status.show_message("Bitte einen Zielordner angeben.", "warning")
+            return None
+        return settings
+
+    def _start_load(self) -> None:
+        settings = self._checked_settings()
+        if settings is None:
             return
         self._save_config()
 
         self.log.clear()
         self.tree.clear_tree()
+        self._loaded_for = None
+        self._loading_for = self._structure_key()
+        self._load_counts = [0, 0]
         self.progress_panel.reset(settings.parallel)
+        self.progress_panel.set_headline("Struktur wird geladen …")
+        self._run(JobThread.load(settings, self._reporter), self.load_btn, "Struktur wird geladen …")
+
+    def _start_download(self) -> None:
+        settings = self._checked_settings()
+        if settings is None:
+            return
+        if self._loaded_for != self._structure_key():
+            self.status.show_message("URL oder Zielordner haben sich geändert – bitte die Struktur neu laden.",
+                                     "warning")
+            return
+        albums = self.tree.selected_albums()
+        if not albums:
+            self.status.show_message("Im Baum mindestens ein Album anhaken.", "warning")
+            return
+        self._save_config()
+
+        self.progress_panel.reset(settings.parallel)
+        self.log.append_line(f"──────── Download: {len(albums)} Album"
+                             f"{'' if len(albums) == 1 else 's'} ────────")
+        self._run(JobThread.download(settings, albums, self._reporter), self.download_btn, "Lädt herunter …")
+
+    def _run(self, worker: JobThread, button: StartButton, status_text: str) -> None:
+        """Startet einen Lauf; button wird solange zu Stopp, der andere ist gesperrt."""
         self._reporter.drain()          # Reste eines früheren Laufs verwerfen
         self._stopping = False
         self._aborted_by_errors = False
 
-        self._worker = DownloadThread(settings, self._reporter)
-        self._worker.finished.connect(self._on_finished)
+        self._worker = worker
+        self._active_btn = button
+        worker.finished.connect(self._on_finished)
         self._set_inputs_enabled(False)
-        self.start_btn.setEnabled(True)
-        self.start_btn.start_busy(STOP_TEXT)
-        self.status.setText("Läuft …")
-        self._worker.start()
+        for other in (self.load_btn, self.download_btn):
+            other.setEnabled(other is button)
+        button.start_busy(STOP_TEXT)
+        self.status.setText(status_text)
+        worker.start()
 
     def _stop(self) -> None:
         if not self.is_running() or self._stopping:
             return
         self._stopping = True
-        self.start_btn.setEnabled(False)
-        self.start_btn.setBusyText(STOPPING_TEXT)
+        assert self._worker is not None and self._active_btn is not None
+        self._active_btn.setEnabled(False)
+        self._active_btn.setBusyText(STOPPING_TEXT)
         self.log.append_line("⏹ Abbruch angefordert – laufende Anfragen werden beendet …", "warning")
         self.status.setText("Wird gestoppt …")
-        assert self._worker is not None
         self._worker.stop()
 
     def _on_finished(self) -> None:
         self._pump()   # letzte Meldungen des Laufs noch anzeigen
         worker, self._worker = self._worker, None
-        if worker is not None:
-            worker.deleteLater()
+        button, self._active_btn = self._active_btn, None
+        if worker is None or button is None:
+            return
+        worker.deleteLater()
 
-        self.start_btn.stop_busy()
-        self.start_btn.setBusyText(STOP_TEXT)
-        self.start_btn.setEnabled(True)
+        button.stop_busy()
+        button.setBusyText(STOP_TEXT)
+        self.load_btn.setEnabled(True)
         self._set_inputs_enabled(True)
+        self.tree.clear_activity()
 
-        if self._aborted_by_errors:
+        if worker.kind == "load":
+            text = self._finish_load()
+        elif self._aborted_by_errors:
             text = "Abgebrochen wegen zu vieler Fehler"   # Statuszeile zeigt schon den Grund
         else:
-            text = "Abgebrochen" if self._stopping else "Fertig"
+            text = "Download abgebrochen" if self._stopping else "Download fertig"
             self.status.setText(text)
         self.progress_panel.finish(text)
-        self.tree.clear_activity()
         self._stopping = False
+        self._update_download_button()
         flash_taskbar(int(self.winId()))
 
         if self._close_when_stopped:
             self.close()
 
+    def _finish_load(self) -> str:
+        """Nach dem Laden: Struktur merken (auch eine abgebrochene – was bis dahin
+        gefunden wurde, steht im Baum) und sagen, wie es weitergeht."""
+        albums = self.tree.album_count()
+        if albums:
+            self._loaded_for = self._loading_for
+        selected = len(self.tree.selected_albums())
+        if self._aborted_by_errors:
+            return f"Laden abgebrochen wegen zu vieler Fehler – {albums} Alben bisher"
+        if self._stopping:
+            text = f"Laden abgebrochen – {albums} Alben bisher gefunden, {selected} gewählt"
+        elif albums:
+            text = f"Struktur geladen: {albums} Alben, {selected} gewählt – Auswahl prüfen, dann ⬇ Download"
+        else:
+            text = "Keine Alben gefunden"
+        self.status.setText(text)
+        return text
+
+    def _update_download_button(self, *_args) -> None:
+        """Download ist frei, wenn die Struktur zu URL und Zielordner passt und
+        etwas angehakt ist."""
+        if self.is_running():
+            return
+        if self._loaded_for is None:
+            reason = "Zuerst 📂 Struktur laden."
+        elif self._loaded_for != self._structure_key():
+            reason = "URL oder Zielordner haben sich geändert – Struktur neu laden."
+        elif not self.tree.selected_albums():
+            reason = "Im Baum mindestens ein Album anhaken."
+        else:
+            reason = ""
+        self.download_btn.setEnabled(not reason)
+        self.download_btn.setToolTip(reason or "Die angehakten Alben herunterladen.")
+
+    def _on_parallel_changed(self, count: int) -> None:
+        if not self.is_running():
+            self.progress_panel.set_slot_count(count)
+
+    def _on_selection_changed(self, selected: int, total: int) -> None:
+        self.selection_label.setText(f"{selected} von {total} Alben gewählt" if total else "")
+        self._update_download_button()
+
     def _set_inputs_enabled(self, enabled: bool) -> None:
         for page in range(self.tabs.count()):
             self.tabs.widget(page).setEnabled(enabled)
+        self.tree.set_checkable(enabled)
+        for btn in self.select_buttons:
+            btn.setEnabled(enabled)
 
     # ------------------------------------------------------------------
     # Meldungen des Laufs
@@ -508,17 +644,27 @@ class MainWindow(QWidget):
 
     def _on_category_started(self, path_parts: list[str]) -> None:
         self.tree.show_category(path_parts)
+        self._load_counts[0] += 1
+        self._show_load_counts()
 
     def _on_album_found(self, album: AlbumInfo) -> None:
         self.tree.add_album(album)
+        self._load_counts[1] += 1
+        self._show_load_counts()
+
+    def _show_load_counts(self) -> None:
+        categories, albums = self._load_counts
+        self.progress_panel.set_headline(
+            f"Struktur wird geladen … {categories} Kategorien, {albums} Alben gefunden"
+        )
 
     def _on_album_started(self, album: AlbumInfo, number: int, total: int) -> None:
-        self.tree.set_active(str(album.dest_folder))
+        self.tree.set_active(album.thumb_url)
         self.progress_panel.album_started(album, number, total)
         self.status.setText(f"Album {number}/{total}: {album.breadcrumb}")
 
     def _on_album_finished(self, album: AlbumInfo, complete: bool) -> None:
-        self.tree.set_finished(str(album.dest_folder), complete)
+        self.tree.set_finished(album.thumb_url, complete)
 
     def _on_progress(self, progress: AlbumProgress) -> None:
         self.progress_panel.set_progress(progress)
@@ -554,7 +700,7 @@ class MainWindow(QWidget):
         if self.is_running():
             if not self._close_when_stopped:
                 answer = HaloMessageBox.ask(
-                    self, "Beenden", "Ein Download läuft noch.",
+                    self, "Beenden", "Ein Lauf ist noch nicht fertig.",
                     "Abbrechen und das Programm beenden?", kind="question",
                     buttons=(("quit", "Abbrechen und beenden"), ("cancel", "Weiterlaufen lassen")),
                     default="cancel",

@@ -61,7 +61,7 @@ class FloatSpin(CompactDoubleSpinBox):
 
 
 class OptionCheckBox(CompactCheckBox):
-    """Die Kästchen: SSL, Dry-Run, Hybrid-Modus.
+    """Die Kästchen: SSL und Hybrid-Modus.
 
     Angehakt füllt sich innen ein Kern, und einmal läuft ein Strich aus dem
     Rahmen nach außen – die Bewegung des Start-Knopfes, im Kleinen.

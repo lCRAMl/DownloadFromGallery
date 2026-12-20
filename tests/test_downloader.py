@@ -8,7 +8,7 @@ import pytest
 from core import downloader
 from core.files import COMPLETE_MARKER, verify_image
 from core.models import SLOT_FAILED, SLOT_OK, SLOT_SKIPPED, JobSettings
-from core.runner import run_job
+from core.runner import download_albums, load_structure
 from tests.conftest import make_jpeg
 
 
@@ -19,15 +19,27 @@ def settings_for(url, dest, **kw) -> JobSettings:
     return JobSettings(**base)
 
 
-def run(settings, reporter, abort_after: float | None = None, timeout: float = 30):
+def run(settings, reporter, abort_after: float | None = None, timeout: float = 30, pick=None):
+    """Struktur laden, dann herunterladen – wie die zwei Knöpfe im Fenster.
+
+    pick wählt aus den geladenen Alben; ohne pick die Vorauswahl des Fensters
+    (neue und unvollständige). Gibt die geladenen Alben zurück.
+    """
     async def main():
         abort = asyncio.Event()
-        task = asyncio.create_task(run_job(settings, reporter, abort))
+
+        async def both():
+            albums = await load_structure(settings, reporter, abort) or []
+            chosen = pick(albums) if pick else [a for a in albums if a.status in ("new", "resume")]
+            await download_albums(settings, chosen, reporter, abort)
+            return albums
+
+        task = asyncio.create_task(both())
         if abort_after is not None:
             await asyncio.sleep(abort_after)
             abort.set()
-        await asyncio.wait_for(task, timeout)
-    asyncio.run(main())
+        return await asyncio.wait_for(task, timeout)
+    return asyncio.run(main())
 
 
 @pytest.fixture
@@ -159,8 +171,45 @@ def test_incomplete_album_is_not_marked(gallery, reporter, tmp_path, fast_retrie
     assert reporter.names("album_finished")[-1][2] is False
 
 
-def test_dry_run_downloads_nothing(gallery, reporter, tmp_path):
-    run(settings_for(gallery.index_url, tmp_path, dry_run=True), reporter)
+def test_loading_the_structure_downloads_nothing(gallery, reporter, tmp_path):
+    gallery.extra_albums = {2: [101, 102]}
 
+    albums = asyncio.run(load_structure(settings_for(gallery.index_url, tmp_path), reporter, asyncio.Event()))
+
+    assert [a.name for a in albums] == ["Album One", "Album 2"]
+    assert [a.status for a in albums] == ["new", "new"]
     assert not any(p.suffix == ".jpg" for p in tmp_path.rglob("*"))
-    assert reporter.names("album_found")
+    assert not any("/albums/" in path or "displayimage" in path for path in gallery.requests)
+
+
+def test_only_selected_albums_are_downloaded(gallery, reporter, tmp_path):
+    gallery.extra_albums = {2: [101, 102]}
+
+    run(settings_for(gallery.index_url, tmp_path), reporter, pick=lambda albums: albums[1:])
+
+    assert not (tmp_path / "Cat One" / "Album One").exists()
+    assert sorted(p.name for p in (tmp_path / "Cat One" / "Album 2").glob("*.jpg")) == ["101.jpg", "102.jpg"]
+    assert [e[1].name for e in reporter.names("album_started")] == ["Album 2"]
+
+
+def test_complete_album_is_loaded_as_done_and_can_be_checked_again(gallery, reporter, tmp_path):
+    run(settings_for(gallery.index_url, tmp_path), reporter)
+    first_images = gallery.requests["/gallery/albums/a/1.jpg"]
+
+    again = asyncio.run(load_structure(settings_for(gallery.index_url, tmp_path), reporter, asyncio.Event()))
+    assert [a.status for a in again] == ["skip"]
+
+    # angehakt trotz "fertig": wird geprüft, vorhandene Dateien werden übersprungen
+    run(settings_for(gallery.index_url, tmp_path), reporter, pick=lambda albums: albums)
+    assert gallery.requests["/gallery/albums/a/1.jpg"] == first_images
+
+
+def test_album_mode_loads_one_album_without_network(gallery, reporter, tmp_path):
+    settings = settings_for(gallery.album_url, tmp_path / "Mein Album")
+
+    albums = asyncio.run(load_structure(settings, reporter, asyncio.Event()))
+
+    assert [(a.thumb_url, a.dest_folder, a.status) for a in albums] == [
+        (gallery.album_url, tmp_path / "Mein Album", "new")
+    ]
+    assert not gallery.requests

@@ -1,53 +1,76 @@
 # runner.py
 #
-# Ein Lauf von Anfang bis Ende: Clients aufbauen, Gallery crawlen oder ein
-# einzelnes Album nehmen, Album für Album herunterladen.
+# Die zwei Läufe des Programms:
+#
+#   load_structure()   Gallery crawlen (oder das eine Album nehmen) und die
+#                      Alben melden – nichts wird heruntergeladen.
+#   download_albums()  Die ausgewählten Alben herunterladen.
+#
+# Dazwischen wählt man im Gallery-Baum aus, was heruntergeladen wird.
 #
 # Abbruch: Wird abort gesetzt (Stopp-Knopf oder zu viele Fehler), bricht
-# run_job() den Lauf per Task-Cancel ab. Das erreicht auch laufende Anfragen
-# und Wartezeiten von mehreren Minuten sofort; jeder Download räumt dabei
-# seine .part-Datei weg.
+# run_cancellable() den Lauf per Task-Cancel ab. Das erreicht auch laufende
+# Anfragen und Wartezeiten von mehreren Minuten sofort; jeder Download räumt
+# dabei seine .part-Datei weg.
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import TypeVar
 from urllib.parse import urlparse
 
 import httpx
 
 from core.crawler import crawl_full_gallery
 from core.downloader import DownloadContext, download_album
-from core.files import long_path, mark_album_complete
+from core.files import album_status, long_path, mark_album_complete
 from core.models import AlbumInfo, JobSettings, Reporter
 from core.net import BROTLI_AVAILABLE, HTTP2_AVAILABLE, RateLimiter, get_profile, make_headers
 from core.protection import FlareSolverrClient, HybridClient
 
+T = TypeVar("T")
 
-async def run_job(settings: JobSettings, reporter: Reporter, abort: asyncio.Event) -> None:
-    """Führt den Lauf aus, bis er fertig ist oder abort gesetzt wird."""
-    job = asyncio.create_task(_run(settings, reporter, abort))
+
+async def run_cancellable(
+    job: Callable[[], Awaitable[T]], reporter: Reporter, abort: asyncio.Event,
+) -> T | None:
+    """Führt job aus, bis er fertig ist oder abort gesetzt wird.
+
+    Gibt das Ergebnis des Laufs zurück, nach einem Abbruch None.
+    """
+    task = asyncio.create_task(job())
     stop = asyncio.create_task(abort.wait())
     try:
-        await asyncio.wait({job, stop}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait({task, stop}, return_when=asyncio.FIRST_COMPLETED)
     except asyncio.CancelledError:
-        job.cancel()
+        task.cancel()
         stop.cancel()
         raise
     stop.cancel()
 
-    if job.done():
-        job.result()   # Ausnahmen des Laufs weiterreichen
-        return
+    if task.done():
+        return task.result()   # Ausnahmen des Laufs weiterreichen
 
-    job.cancel()
+    task.cancel()
     try:
-        await job
+        await task
     except asyncio.CancelledError:
         pass
     reporter.warning("⏹ Abgebrochen.")
+    return None
 
 
-async def _run(settings: JobSettings, reporter: Reporter, abort: asyncio.Event) -> None:
+# ==========================
+# Sitzung: Clients, FlareSolverr, Rate-Limiter
+# ==========================
+
+@asynccontextmanager
+async def open_session(
+    settings: JobSettings, reporter: Reporter, abort: asyncio.Event,
+) -> AsyncIterator[DownloadContext]:
+    """Baut alles auf, was ein Lauf zum Anfragen braucht, und räumt danach auf."""
     headers = make_headers()
 
     rl = RateLimiter(initial=settings.rate_limit_s) if settings.rate_limit_s > 0 else None
@@ -99,84 +122,113 @@ async def _run(settings: JobSettings, reporter: Reporter, abort: asyncio.Event) 
                 direct_client, fs_client, reporter, headers,
                 force_via_fs=not settings.flaresolverr_hybrid,
             )
-
-        ctx = DownloadContext(
-            client=client,
-            dl_client=dl_client,
-            headers=headers,
-            reporter=reporter,
-            abort=abort,
-            rate_limiter=rl,
-            parallel=settings.parallel,
-            resolve_parallel=settings.resolve_parallel,
-            download_delay_s=settings.download_delay_s,
-        )
         try:
-            if settings.is_full_gallery:
-                await _run_gallery(settings, ctx)
-            else:
-                await _run_album(settings, ctx)
+            yield DownloadContext(
+                client=client,
+                dl_client=dl_client,
+                headers=headers,
+                reporter=reporter,
+                abort=abort,
+                rate_limiter=rl,
+                parallel=settings.parallel,
+                resolve_parallel=settings.resolve_parallel,
+                download_delay_s=settings.download_delay_s,
+            )
         finally:
             if fs_client:
                 # Auch nach einem Abbruch die FlareSolverr-Session schließen;
                 # die Anfrage selbst darf nicht mehr abgebrochen werden.
                 await asyncio.shield(fs_client.close())
 
-    if not abort.is_set():
-        reporter.info("✅ Fertig.")
 
+# ==========================
+# Lauf 1: Struktur laden
+# ==========================
 
-async def _run_gallery(settings: JobSettings, ctx: DownloadContext) -> None:
-    reporter = ctx.reporter
-    reporter.info("Gallery-Modus erkannt (index.php)")
-    albums = await crawl_full_gallery(
-        settings.url, settings.dest, ctx.client, ctx.headers, reporter, rate_limiter=ctx.rate_limiter
-    )
-
-    if settings.dry_run:
-        reporter.info("Dry-Run – kein Download.")
-        return
-
-    to_process = [a for a in albums if a.status != "skip"]
-    reporter.info(
-        f"{len(albums)} Alben: {len(to_process)} neu/resume, {len(albums) - len(to_process)} übersprungen"
-    )
-
-    for number, album in enumerate(to_process, 1):
-        if ctx.abort.is_set():
-            break
-        reporter.album_started(album, number, len(to_process))
-        reporter.info(f"▶ {album.breadcrumb} [{album.status}]")
-        if ctx.rate_limiter:
-            reporter.info(f"  ⏱ Rate-Delay aktuell: {ctx.rate_limiter.current_delay}s")
-
-        ok = await download_album(ctx, album.thumb_url, album.dest_folder, use_index=False)
-        if ctx.abort.is_set():
-            break
-
-        if ok:
-            await asyncio.to_thread(mark_album_complete, album.dest_folder)
-            reporter.info(f"✓ {album.name}")
-        else:
-            reporter.error(f"⚠ Unvollständig: {album.name}")
-        reporter.album_finished(album, ok)
-
-
-async def _run_album(settings: JobSettings, ctx: DownloadContext) -> None:
-    reporter = ctx.reporter
-    reporter.info("Album-Modus (thumbnails.php)")
-    if settings.dry_run:
-        reporter.info("Dry-Run – kein Download.")
-        return
-    await asyncio.to_thread(long_path(settings.dest).mkdir, parents=True, exist_ok=True)
-
-    album = AlbumInfo(
+def single_album(settings: JobSettings) -> AlbumInfo:
+    """Das eine Album im Album-Modus (thumbnails.php): es landet direkt im Zielordner."""
+    return AlbumInfo(
         name=settings.dest.name or urlparse(settings.url).netloc,
         thumb_url=settings.url,
         dest_folder=settings.dest,
     )
-    reporter.album_found(album)          # damit der Baum auch hier den Ordner zeigt
-    reporter.album_started(album, 1, 1)
-    ok = await download_album(ctx, settings.url, settings.dest, prefix=settings.prefix, use_index=True)
-    if not ctx.abort.is_set():
-        reporter.album_finished(album, ok)
+
+
+async def load_structure(
+    settings: JobSettings, reporter: Reporter, abort: asyncio.Event,
+) -> list[AlbumInfo] | None:
+    """Lädt die Gallery-Struktur und meldet jedes Album (album_found).
+
+    Gibt die Alben zurück; nach einem Abbruch None – die bis dahin gemeldeten
+    Alben stehen dann trotzdem im Baum.
+    """
+    async def job() -> list[AlbumInfo]:
+        if not settings.is_full_gallery:
+            reporter.info("Album-Modus (thumbnails.php): ein Album, Ziel ist der Zielordner selbst.")
+            album = single_album(settings)
+            album.status = await asyncio.to_thread(album_status, album.dest_folder)
+            reporter.album_found(album)
+            return [album]
+
+        reporter.info("Gallery-Modus erkannt (index.php) – lade Struktur …")
+        async with open_session(settings, reporter, abort) as ctx:
+            albums = await crawl_full_gallery(
+                settings.url, settings.dest, ctx.client, ctx.headers, reporter,
+                rate_limiter=ctx.rate_limiter,
+            )
+        done = sum(1 for a in albums if a.status == "skip")
+        reporter.info(
+            f"✅ Struktur geladen: {len(albums)} Alben ({len(albums) - done} neu oder unvollständig, "
+            f"{done} fertig). Im Baum auswählen, dann ⬇ Download."
+        )
+        return albums
+
+    return await run_cancellable(job, reporter, abort)
+
+
+# ==========================
+# Lauf 2: Herunterladen
+# ==========================
+
+async def download_albums(
+    settings: JobSettings, albums: list[AlbumInfo], reporter: Reporter, abort: asyncio.Event,
+) -> None:
+    """Lädt die übergebenen Alben herunter, in dieser Reihenfolge.
+
+    Im Gallery-Modus behalten die Bilder ihre Originalnamen, und ein
+    vollständiges Album bekommt eine .complete-Datei. Im Album-Modus heißen
+    sie <Prefix>_001.jpg … (wie bisher ohne .complete).
+    """
+    use_index = not settings.is_full_gallery
+
+    async def job() -> None:
+        reporter.info(f"⬇ Download: {len(albums)} Album" + ("" if len(albums) == 1 else "s"))
+        async with open_session(settings, reporter, abort) as ctx:
+            for number, album in enumerate(albums, 1):
+                if abort.is_set():
+                    break
+                reporter.album_started(album, number, len(albums))
+                reporter.info(f"▶ {album.breadcrumb} [{album.status}]")
+                if ctx.rate_limiter:
+                    reporter.info(f"  ⏱ Rate-Delay aktuell: {ctx.rate_limiter.current_delay}s")
+
+                await asyncio.to_thread(long_path(album.dest_folder).mkdir, parents=True, exist_ok=True)
+                ok = await download_album(
+                    ctx, album.thumb_url, album.dest_folder,
+                    prefix=settings.prefix if use_index else "", use_index=use_index,
+                )
+                if abort.is_set():
+                    break
+
+                if ok:
+                    if not use_index:
+                        await asyncio.to_thread(mark_album_complete, album.dest_folder)
+                    reporter.info(f"✓ {album.name}")
+                else:
+                    reporter.error(f"⚠ Unvollständig: {album.name}")
+                reporter.album_finished(album, ok)
+
+        if not abort.is_set():
+            reporter.info("✅ Fertig.")
+
+    await run_cancellable(job, reporter, abort)

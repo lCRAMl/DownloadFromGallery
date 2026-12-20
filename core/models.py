@@ -36,7 +36,6 @@ class JobSettings:
     download_delay_s: float = 1.0   # Pause eines Slots nach jedem Bild
     rate_limit_s: float = 0.0       # Start-Abstand des Rate-Limiters; 0 = aus
     verify_ssl: bool = True
-    dry_run: bool = False
     proxy_url: str = ""
     flaresolverr_url: str = ""
     flaresolverr_hybrid: bool = False

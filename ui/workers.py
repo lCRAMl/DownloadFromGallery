@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import queue
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from typing import Any
 
 from PyQt6.QtCore import QThread
 
 from core.models import AlbumInfo, AlbumProgress, JobSettings, Reporter
-from core.runner import run_job
+from core.runner import download_albums, load_structure
 
 
 class QueueReporter(Reporter):
@@ -57,6 +59,7 @@ class QueueReporter(Reporter):
         self._post("category_started", list(path_parts))
 
     def album_found(self, album: AlbumInfo) -> None:
+        # Eine Kopie: der Lauf darf sein Objekt weiter verändern
         self._post("album_found", replace(album, path_parts=list(album.path_parts)))
 
     def album_started(self, album: AlbumInfo, number: int, total: int) -> None:
@@ -110,16 +113,34 @@ def coalesce(events: list[tuple]) -> list[tuple]:
     return out
 
 
-class DownloadThread(QThread):
-    """Führt einen Lauf (core.runner.run_job) in einer eigenen asyncio-Schleife aus."""
+# Ein Lauf: bekommt Reporter und Abbruch-Ereignis, liefert ein Ergebnis
+Job = Callable[[Reporter, asyncio.Event], Awaitable[Any]]
 
-    def __init__(self, settings: JobSettings, reporter: Reporter) -> None:
+
+class JobThread(QThread):
+    """Führt einen Lauf in einer eigenen asyncio-Schleife aus.
+
+    result ist danach das Ergebnis des Laufs (bei "Struktur laden" die Alben,
+    nach Abbruch oder Fehler None).
+    """
+
+    def __init__(self, kind: str, job: Job, reporter: Reporter) -> None:
         super().__init__()
-        self.settings = settings
+        self.kind = kind            # "load" oder "download"
+        self.job = job
         self.reporter = reporter
+        self.result: Any = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._abort: asyncio.Event | None = None
         self._stop_requested = False
+
+    @classmethod
+    def load(cls, settings: JobSettings, reporter: Reporter) -> "JobThread":
+        return cls("load", lambda r, abort: load_structure(settings, r, abort), reporter)
+
+    @classmethod
+    def download(cls, settings: JobSettings, albums: list[AlbumInfo], reporter: Reporter) -> "JobThread":
+        return cls("download", lambda r, abort: download_albums(settings, albums, r, abort), reporter)
 
     def stop(self) -> None:
         """Bittet den Lauf aufzuhören. Kehrt sofort zurück; finished folgt,
@@ -140,7 +161,7 @@ class DownloadThread(QThread):
         if self._stop_requested:       # Stopp kam, bevor die Schleife stand
             self._abort.set()
         try:
-            loop.run_until_complete(run_job(self.settings, self.reporter, self._abort))
+            self.result = loop.run_until_complete(self.job(self.reporter, self._abort))
         except Exception as e:
             self.reporter.error(f"Kritischer Fehler: {type(e).__name__}: {e}")
         finally:
