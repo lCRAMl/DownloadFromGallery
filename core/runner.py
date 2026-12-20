@@ -175,6 +175,7 @@ async def _run_album(settings: JobSettings, ctx: DownloadContext) -> None:
         thumb_url=settings.url,
         dest_folder=settings.dest,
     )
+    reporter.album_found(album)          # damit der Baum auch hier den Ordner zeigt
     reporter.album_started(album, 1, 1)
     ok = await download_album(ctx, settings.url, settings.dest, prefix=settings.prefix, use_index=True)
     if not ctx.abort.is_set():

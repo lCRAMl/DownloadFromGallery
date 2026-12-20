@@ -20,7 +20,7 @@ from core.models import SLOT_FAILED, SLOT_OK, SLOT_RETRY, SLOT_SKIPPED, AlbumInf
 from ui.controls import Group, ScrollBar
 
 # Höchstens so viele Slots sind ohne Bildlauf zu sehen
-VISIBLE_SLOTS = 6
+VISIBLE_SLOTS = 10
 
 # Farben der Balken je Ergebnis; RUNNING = laufend (Signalfarbe)
 RUNNING = "run"

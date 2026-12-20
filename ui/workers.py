@@ -53,6 +53,9 @@ class QueueReporter(Reporter):
     def abort(self, text: str) -> None:
         self._post("abort", text)
 
+    def category_started(self, path_parts: list[str]) -> None:
+        self._post("category_started", list(path_parts))
+
     def album_found(self, album: AlbumInfo) -> None:
         self._post("album_found", replace(album, path_parts=list(album.path_parts)))
 

@@ -29,9 +29,15 @@ def test_rynguard_page_is_detected():
 
 
 def test_rynguard_without_meta_is_detected_by_check_url():
-    page = "<html><body>RynGuard protects this website</body></html>"
+    page = "<html><head><title>Security Check</title></head><body>RynGuard protects this website</body></html>"
     assert detect_protection(200, page, {}, CHECK_URL) == RYNGUARD
     assert detect_protection(200, page, {}, "https://www.example.org/photo/index.php") is None
+
+
+def test_real_page_under_stale_check_url_is_not_rynguard():
+    """FlareSolverr meldet nach der Prüfung noch die /browser-check/-Adresse."""
+    page = GALLERY_PAGE + "<footer>Protected by RynGuard</footer>"
+    assert detect_protection(200, page, {}, CHECK_URL) is None
 
 
 def test_normal_page_is_not_a_protection():

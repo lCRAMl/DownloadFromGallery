@@ -30,7 +30,7 @@ class AppConfig:
     DEFAULT_URL: str = "https://example.com/gallery/index.php"
     DEFAULT_DEST_FOLDER: Path = Path(r"C:\Downloads\Gallery")
     DEFAULT_PREFIX: str = "img_"
-    DEFAULT_PARALLEL: int = 3            # parallele Downloads
+    DEFAULT_PARALLEL: int = 6            # parallele Downloads = Anzahl der Slots
     DEFAULT_RESOLVE_PARALLEL: int = 1    # parallele URL-Auflösung
     DEFAULT_DOWNLOAD_DELAY_S: int = 1    # Pause je Download-Slot nach einem Bild
     DEFAULT_RATE_LIMIT_S: float = 0.0    # 0 = Rate-Limiter aus

@@ -118,12 +118,17 @@ def looks_like_rynguard(body: str, url: str = "") -> bool:
     """True wenn die Antwort die Prüfseite von RynGuard ist (statt der echten Seite).
 
     Eindeutig ist das <meta name="rynguard">, das nur die Prüfseite trägt.
-    Ersatzweise: die Adresse /browser-check/ zusammen mit dem Namen im Text.
+    Ersatzweise: die Adresse /browser-check/ zusammen mit Titel und Namen der
+    Prüfseite. Die Adresse allein reicht nicht: FlareSolverr meldet nach
+    bestandener Prüfung noch die /browser-check/-Adresse, obwohl er schon die
+    echte Seite liefert – und die darf RynGuard z.B. in der Fußzeile nennen.
     """
     body_lower = (body or "").lower()
     if '<meta name="rynguard"' in body_lower:
         return True
-    return RYNGUARD_CHECK_PATH in str(url).lower() and "rynguard" in body_lower
+    return (RYNGUARD_CHECK_PATH in str(url).lower()
+            and "rynguard" in body_lower
+            and "<title>security check" in body_lower)
 
 
 def detect_protection(status: int, body: str, headers: dict | None = None, url: str = "") -> str | None:

@@ -173,3 +173,118 @@ def test_stop_button_ends_the_run(gallery, qtbot, tmp_path):
 
     assert w.status.text() == "Abgebrochen"
     assert not list((tmp_path / "out").glob("*.part"))
+
+
+# ---- Leerraum, Log, Baum ------------------------------------------------------
+
+def test_proxy_tab_is_not_taller_than_download_tab(window):
+    """Die Reiter sind so hoch wie die höchste Seite; ist der Proxy-Reiter höher,
+    steht im Download-Reiter leerer Platz über dem Start-Knopf."""
+    download, proxy = window.tabs.widget(0), window.tabs.widget(1)
+    assert proxy.sizeHint().height() <= download.sizeHint().height()
+
+
+def test_default_is_six_slots(window):
+    assert window.parallel_spin.value() == 6 == AppConfig.DEFAULT_PARALLEL
+
+
+def _fill_log(log, lines=200):
+    for i in range(lines):
+        log.append_line(f"Zeile {i}")
+
+
+def test_log_follows_new_lines(qtbot):
+    from ui.logview import LogView
+
+    log = LogView()
+    qtbot.addWidget(log)
+    log.resize(300, 120)
+    log.show()
+    _fill_log(log)
+    bar = log.verticalScrollBar()
+    assert bar.maximum() > 0 and bar.value() == bar.maximum()
+
+
+def test_log_pauses_while_user_reads_and_resumes_at_bottom(qtbot):
+    from ui.logview import LogView
+
+    log = LogView()
+    qtbot.addWidget(log)
+    log.resize(300, 120)
+    log.show()
+    _fill_log(log)
+    bar = log.verticalScrollBar()
+
+    bar.setValue(10)                       # Benutzer scrollt hoch
+    _fill_log(log, 20)
+    assert not log.following and bar.value() == 10
+
+    bar.setValue(bar.maximum())            # wieder ganz unten
+    _fill_log(log, 20)
+    assert log.following and bar.value() == bar.maximum()
+
+
+def test_log_resumes_following_after_a_while(qtbot, monkeypatch):
+    from ui.logview import LogView
+
+    log = LogView()
+    qtbot.addWidget(log)
+    log.resize(300, 120)
+    log.show()
+    _fill_log(log)
+    log.verticalScrollBar().setValue(5)
+    monkeypatch.setattr(LogView, "RESUME_S", 0.0)
+    log.append_line("neu")
+    assert log.following
+    assert log.verticalScrollBar().value() == log.verticalScrollBar().maximum()
+
+
+def _visible(tree, item) -> bool:
+    return tree.viewport().rect().intersects(tree.visualItemRect(item))
+
+
+def test_tree_shows_the_category_being_crawled(window):
+    window.resize(1080, 600)
+    window.show()
+    r = window._reporter
+    for c in range(8):
+        r.category_started([f"Kat {c}"])
+        for a in range(10):
+            r.album_found(AlbumInfo(f"A{c}-{a}", "u", Path(f"k{c}/a{a}"), [f"Kat {c}"]))
+    r.category_started(["Kat 7", "Unterkategorie"])
+    window._pump()
+
+    tree = window.tree
+    node = tree._node_cache[("Kat 7", "Unterkategorie")]
+    assert tree._active_category is node and _visible(tree, node)
+
+
+def test_tree_shows_the_active_album_even_after_scrolling_away(window):
+    window.resize(1080, 600)
+    window.show()
+    r = window._reporter
+    albums = [AlbumInfo(f"A{i}", "u", Path(f"a{i}"), [f"Kat {i // 10}"]) for i in range(80)]
+    for album in albums:
+        r.album_found(album)
+    window._pump()
+    window.tree.verticalScrollBar().setValue(0)          # Benutzer scrollt nach oben
+
+    r.album_started(albums[55], 56, 80)
+    window._pump()
+
+    item = window.tree._album_items["a55"]
+    assert _visible(window.tree, item)
+    assert window.tree._active_category is None
+
+
+def test_album_mode_puts_the_album_into_the_tree(gallery, reporter, tmp_path):
+    import asyncio
+
+    from core.models import JobSettings
+    from core.runner import run_job
+
+    settings = JobSettings(url=gallery.album_url, dest=tmp_path / "Mein Album", download_delay_s=0)
+    asyncio.run(run_job(settings, reporter, asyncio.Event()))
+
+    found = reporter.names("album_found")
+    assert [e[1].dest_folder for e in found] == [tmp_path / "Mein Album"]

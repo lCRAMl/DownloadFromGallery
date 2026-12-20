@@ -2,11 +2,16 @@
 #
 # Die Gallery-Struktur rechts: Kategorien, Unterkategorien und Alben als Baum,
 # beliebig tief, mit dem Zustand jedes Albums.
+#
+# Der Baum zeigt immer, wo gerade gearbeitet wird: beim Crawlen die Kategorie,
+# die gerade gelesen wird, und das zuletzt gefundene Album; beim Herunterladen
+# das aktive Album – aufgeklappt und mittig, auch wenn man zwischendurch
+# selbst woanders hingescrollt hat.
 
 from __future__ import annotations
 
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem, QWidget
+from PyQt6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem, QWidget
 
 from core.models import AlbumInfo
 from ui.controls import ScrollBar
@@ -28,6 +33,10 @@ LEGEND = [
     (STATUS_COLORS["done"], "Fertig"),
     (STATUS_COLORS["incomplete"], "Unvollständig"),
 ]
+
+# Hintergrund des Eintrags, an dem gerade gearbeitet wird
+ACTIVE_BACKGROUND = "#1a3a5a"
+_NO_BACKGROUND = QColor(0, 0, 0, 0)
 
 _ICONS = {"new": "🆕", "resume": "▶", "skip": "⏭", "done": "✓", "incomplete": "⚠", "active": "⏳"}
 _ICON_CHARS = "".join(_ICONS.values()) + " "
@@ -55,6 +64,15 @@ class GalleryTreeWidget(QTreeWidget):
         self._album_items: dict[str, QTreeWidgetItem] = {}
         self._album_state: dict[str, str] = {}
         self._active_key: str | None = None
+        self._active_category: QTreeWidgetItem | None = None
+
+    def _reveal(self, item: QTreeWidgetItem) -> None:
+        """Klappt die Eltern auf und rückt item in die Mitte der Ansicht."""
+        parent = item.parent()
+        while parent is not None:
+            parent.setExpanded(True)
+            parent = parent.parent()
+        self.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def _get_or_create_node(self, path_parts: list[str]) -> QTreeWidgetItem:
         """Knoten für einen Kategorie-Pfad; legt ihn und alle Eltern bei Bedarf an."""
@@ -84,6 +102,25 @@ class GalleryTreeWidget(QTreeWidget):
         item.setToolTip(0, key)
         self._album_items[key] = item
         self._show(key, info.status)
+        if self._active_category is not None:
+            # Beim Crawlen: dem neuesten Fund folgen – er liegt in der Kategorie,
+            # die gerade gelesen wird.
+            self._reveal(item)
+
+    def show_category(self, path_parts: list[str]) -> None:
+        """Der Crawler liest jetzt diese Kategorie: hervorheben und zeigen."""
+        if not path_parts:
+            return
+        self._clear_category()
+        item = self._get_or_create_node(path_parts)
+        item.setBackground(0, QColor(ACTIVE_BACKGROUND))
+        self._active_category = item
+        self._reveal(item)
+
+    def _clear_category(self) -> None:
+        if self._active_category is not None:
+            self._active_category.setBackground(0, _NO_BACKGROUND)
+            self._active_category = None
 
     def _show(self, key: str, state: str, active: bool = False) -> None:
         item = self._album_items.get(key)
@@ -93,17 +130,27 @@ class GalleryTreeWidget(QTreeWidget):
         icon = _ICONS["active"] if active else _ICONS.get(state, "•")
         item.setText(0, f"{icon} {name}")
         item.setForeground(0, QColor(STATUS_COLORS["active" if active else state]))
-        item.setBackground(0, QColor("#1a3a5a") if active else QColor(0, 0, 0, 0))
+        item.setBackground(0, QColor(ACTIVE_BACKGROUND) if active else _NO_BACKGROUND)
         self._album_state[key] = state
 
     def set_active(self, folder: str) -> None:
-        if self._active_key is not None:
-            self._show(self._active_key, self._album_state.get(self._active_key, "new"))
-            self._active_key = None
+        """Dieses Album wird jetzt heruntergeladen: hervorheben und zeigen."""
+        self._clear_category()
+        self._clear_active_album()
         if folder in self._album_items:
             self._show(folder, self._album_state.get(folder, "new"), active=True)
             self._active_key = folder
-            self.scrollToItem(self._album_items[folder])
+            self._reveal(self._album_items[folder])
+
+    def _clear_active_album(self) -> None:
+        if self._active_key is not None:
+            self._show(self._active_key, self._album_state.get(self._active_key, "new"))
+            self._active_key = None
+
+    def clear_activity(self) -> None:
+        """Nach dem Lauf: keine Hervorhebung mehr."""
+        self._clear_category()
+        self._clear_active_album()
 
     def set_finished(self, folder: str, complete: bool) -> None:
         self._show(folder, "done" if complete else "incomplete")
@@ -116,3 +163,4 @@ class GalleryTreeWidget(QTreeWidget):
         self._album_items.clear()
         self._album_state.clear()
         self._active_key = None
+        self._active_category = None

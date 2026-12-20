@@ -146,6 +146,7 @@ def test_gallery_mode_crawls_and_marks_album_complete(gallery, reporter, tmp_pat
     assert sorted(p.name for p in album_dir.glob("*.jpg")) == [f"{n}.jpg" for n in range(1, 7)]
     found = reporter.names("album_found")
     assert [a[1].name for a in found] == ["Album One"]
+    assert [e[1] for e in reporter.names("category_started")] == [["Cat One"]]
     assert reporter.names("album_finished")[-1][2] is True
 
 

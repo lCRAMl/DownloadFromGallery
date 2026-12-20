@@ -73,8 +73,9 @@ python DownloadFromGallery.py
 
 1. Alle Thumbnail-Seiten laden und die Display-Seiten (`displayimage.php?pid=…`) sammeln.
 2. **Gleichzeitig** Display-Seiten auflösen (Feld „Parallele URL-Auflösung") und
-   Bilder herunterladen (Feld „Parallele Downloads" = Anzahl der Slots). Ein Bild
-   wird geladen, sobald seine Seite aufgelöst ist.
+   Bilder herunterladen (Feld „Parallele Downloads" = Anzahl der Slots, Standard 6;
+   bis zu 10 sind ohne Bildlauf zu sehen). Ein Bild wird geladen, sobald seine
+   Seite aufgelöst ist.
 3. Jedes Bild landet erst als `.part`-Datei und wird nach der Bildprüfung
    umbenannt. Nach einem Abbruch liegt also nie eine halbe Bilddatei herum.
 4. Sind alle gefundenen Bilder da, bekommt der Ordner eine `.complete`-Datei und
@@ -87,6 +88,11 @@ Bot-Schutz) nur 3-mal mit kurzer Pause. Werden 5 Bilder hintereinander wegen
 eines Server-Problems aufgegeben, bricht der Lauf ab.
 
 Stopp bricht laufende Anfragen und Wartezeiten sofort ab.
+
+Im Fenster rollt das Log immer mit; wer hochscrollt, um nachzulesen, hält es
+an – es läuft weiter, sobald man wieder unten ist oder 15 s nicht gescrollt hat.
+Die Gallery-Struktur zeigt immer, wo gerade gearbeitet wird: beim Crawlen die
+Kategorie und das zuletzt gefundene Album, beim Herunterladen das aktive Album.
 
 ## Bot-Schutz und FlareSolverr
 
@@ -102,7 +108,8 @@ FlareSolverr erkennt das nicht von selbst („Challenge not detected!") und gibt
 sonst sofort die Prüfseite zurück. Das Programm erkennt die Prüfseite und fragt
 noch einmal mit `waitInSeconds` an (erst 8 s, dann 15 s): FlareSolverrs Browser
 wartet, bis die Prüfung durch ist, und liefert die echte Seite samt Pass-Cookie.
-Alle weiteren Seiten derselben FlareSolverr-Sitzung kommen ohne Wartezeit. Die
+Alle weiteren Seiten derselben FlareSolverr-Sitzung kommen ohne Wartezeit
+(getestet mit FlareSolverr 3.5.2: erste Seite ~14 s, danach ~1–2 s je Seite). Die
 Bilder selbst prüft RynGuard nicht. `waitInSeconds` braucht eine neuere
 FlareSolverr-3.x-Version; eine ältere ignoriert den Parameter, dann meldet das
 Log „RynGuard-Prüfung auch nach Wartezeit nicht bestanden".
@@ -117,7 +124,7 @@ Projektordner nach `output/`. Sie ist nicht im Repository.
 | Abschnitt    | Schlüssel                                                       | Bedeutung                                            |
 |--------------|-----------------------------------------------------------------|------------------------------------------------------|
 | `[Download]` | `url`, `dest_folder`, `prefix`                                  | Zuletzt benutzte URL, Zielordner, Datei-Prefix (Album-Modus) |
-|              | `parallel`, `resolve_parallel`                                  | Parallele Downloads (1–20), parallele URL-Auflösung (1–10) |
+|              | `parallel`, `resolve_parallel`                                  | Parallele Downloads (1–20, Standard 6), parallele URL-Auflösung (1–10) |
 |              | `download_delay_s`, `rate_limit_s`                              | Pause je Slot nach einem Bild; Rate-Limiter (0 = aus) |
 |              | `verify_ssl`, `dry_run`                                         | SSL prüfen; nur crawlen                              |
 | `[Proxy]`    | `proxy_url`, `flaresolverr_url`, `flaresolverr_hybrid`          | HTTP-/SOCKS-Proxy, FlareSolverr-API, Hybrid-Modus    |

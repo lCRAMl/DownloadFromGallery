@@ -278,6 +278,8 @@ class MainWindow(QWidget):
         return tab
 
     def _build_proxy_tab(self) -> QWidget:
+        # Kompakt gehalten: Die Reiter sind so hoch wie die höchste Seite, und
+        # jeder Pixel mehr hier stünde im Reiter Download als leerer Platz.
         tab = QWidget()
         lay = QVBoxLayout(tab)
         lay.setContentsMargins(4, 10, 4, 4)
@@ -295,10 +297,9 @@ class MainWindow(QWidget):
             "Leer lassen für direkte Verbindung.\n"
             "'SSL verifizieren' abschalten, wenn der Proxy das Zertifikat ersetzt (mitmproxy)."
         )
-        lay.addWidget(self.proxy_input)
-        lay.addLayout(self._preset_row(PROXY_PRESETS, self.proxy_input))
+        lay.addLayout(self._field_with_presets(self.proxy_input, PROXY_PRESETS))
 
-        lay.addSpacing(8)
+        lay.addSpacing(4)
         lay.addWidget(_label("FlareSolverr API  (leer = nicht verwenden)"))
         self.flaresolverr_input = Field()
         self.flaresolverr_input.setPlaceholderText("http://localhost:8191/v1")
@@ -309,11 +310,12 @@ class MainWindow(QWidget):
             "  docker run -d --name flaresolverr -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest\n\n"
             "Standard-Endpoint:\n"
             "  http://localhost:8191/v1\n\n"
-            "Langsam (~2–30 s pro Seite). Bild-Downloads laufen weiterhin\n"
-            "direkt (mit den Cookies aus FlareSolverr)."
+            "Langsam (~2–30 s pro Seite). Bei RynGuard wartet FlareSolverr beim\n"
+            "ersten Aufruf einige Sekunden, bis die Browser-Prüfung durch ist;\n"
+            "danach kommen die Seiten derselben Sitzung ohne Wartezeit.\n"
+            "Bild-Downloads laufen immer direkt (mit den Cookies aus FlareSolverr)."
         )
-        lay.addWidget(self.flaresolverr_input)
-        lay.addLayout(self._preset_row(FLARESOLVERR_PRESETS, self.flaresolverr_input))
+        lay.addLayout(self._field_with_presets(self.flaresolverr_input, FLARESOLVERR_PRESETS))
 
         self.fs_hybrid_check = OptionCheckBox(
             "Hybrid-Modus  (schnell, aber kann bei aggressivem Schutz fehlschlagen)"
@@ -327,31 +329,22 @@ class MainWindow(QWidget):
             "  Standard-Cloudflare hat. Bei aggressivem Schutz\n"
             "  (TLS-Fingerprint, leere 200-Antworten) → 0 Alben gefunden."
         )
-        lay.addSpacing(4)
-        lay.addWidget(self.fs_hybrid_check)
-
-        info = QLabel(
-            "Cloudflare und RynGuard werden erkannt. Bei RynGuard wartet FlareSolverr beim ersten "
-            "Aufruf einige Sekunden, bis die Browser-Prüfung durch ist. Bilder laufen immer direkt."
-        )
-        info.setWordWrap(True)
-        info.setStyleSheet("color:#888; font-size:11px;")
         lay.addSpacing(6)
-        lay.addWidget(info)
+        lay.addWidget(self.fs_hybrid_check)
         lay.addStretch()
         return tab
 
     @staticmethod
-    def _preset_row(presets: list[tuple[str, str]], target: Field) -> QHBoxLayout:
+    def _field_with_presets(field: Field, presets: list[tuple[str, str]]) -> QHBoxLayout:
+        """Eingabefeld, rechts daneben die Knöpfe der Schnellauswahl."""
         row = QHBoxLayout()
         row.setSpacing(4)
-        row.addWidget(_label("Schnellauswahl:"))
+        row.addWidget(field, 1)
         for text, value in presets:
             btn = SmallButton(text)
-            btn.setToolTip(value)
-            btn.clicked.connect(lambda _checked=False, v=value: target.setText(v))
+            btn.setToolTip(f"Schnellauswahl: {value}")
+            btn.clicked.connect(lambda _checked=False, v=value: field.setText(v))
             row.addWidget(btn)
-        row.addStretch()
         return row
 
     # ------------------------------------------------------------------
@@ -480,6 +473,7 @@ class MainWindow(QWidget):
             text = "Abgebrochen" if self._stopping else "Fertig"
             self.status.setText(text)
         self.progress_panel.finish(text)
+        self.tree.clear_activity()
         self._stopping = False
         flash_taskbar(int(self.winId()))
 
@@ -511,6 +505,9 @@ class MainWindow(QWidget):
         self._aborted_by_errors = True
         self.log.append_line(text, "error")
         self.status.show_message(text, "error")
+
+    def _on_category_started(self, path_parts: list[str]) -> None:
+        self.tree.show_category(path_parts)
 
     def _on_album_found(self, album: AlbumInfo) -> None:
         self.tree.add_album(album)

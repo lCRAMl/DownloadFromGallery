@@ -98,7 +98,7 @@ class DownloadContext:
     reporter: Reporter
     abort: asyncio.Event
     rate_limiter: RateLimiter | None = None
-    parallel: int = 3
+    parallel: int = 6
     resolve_parallel: int = 1
     download_delay_s: float = 1.0
     consecutive_failures: int = 0

@@ -31,7 +31,7 @@ class JobSettings:
     url: str
     dest: Path
     prefix: str = "img_"
-    parallel: int = 3               # parallele Downloads = Anzahl der Slots
+    parallel: int = 6               # parallele Downloads = Anzahl der Slots
     resolve_parallel: int = 1       # parallele URL-Auflösung
     download_delay_s: float = 1.0   # Pause eines Slots nach jedem Bild
     rate_limit_s: float = 0.0       # Start-Abstand des Rate-Limiters; 0 = aus
@@ -98,6 +98,9 @@ class Reporter:
         """Der Lauf bricht wegen zu vieler Fehler hintereinander ab."""
 
     # ---- Gallery-Struktur -------------------------------------------------
+    def category_started(self, path_parts: list[str]) -> None:
+        """Der Crawler liest jetzt die Kategorie mit diesem Pfad (z.B. ["Events", "2004"])."""
+
     def album_found(self, album: AlbumInfo) -> None: ...
     def album_started(self, album: AlbumInfo, number: int, total: int) -> None: ...
     def album_finished(self, album: AlbumInfo, complete: bool) -> None: ...

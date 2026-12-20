@@ -198,6 +198,7 @@ async def crawl_full_gallery(
         if cat_url in seen_cats:
             return
         seen_cats.add(cat_url)
+        reporter.category_started(list(path_parts))
 
         html = await fetch_text(client, cat_url, headers, reporter, rate_limiter=rate_limiter)
         if not html:
