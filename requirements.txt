@@ -1,0 +1,11 @@
+# Laufzeit-Abhängigkeiten
+PyQt6>=6.11
+httpx[http2]>=0.28        # HTTP/2 wie ein Browser (h2)
+beautifulsoup4>=4.13
+Pillow>=12                # Bildprüfung nach dem Download
+# brotli>=1.1             # optional: Brotli-Kompression dekodieren (das Programm meldet, wenn es fehlt)
+# Eigene Widget-Sammlung (Knöpfe, Eingabefelder, Reiter, Statuszeile)
+qt-controls-pyrs @ git+https://github.com/lCRAMl/QtControlsPyRS.git
+# Splash hinter dem ℹ-Knopf. Das Video liegt im SplashScreenPython-Projekt (assets/splashvid),
+# deshalb für die Entwicklung editierbar installieren, siehe README.
+qt-splash @ git+https://github.com/lCRAMl/SplashScreenPython.git

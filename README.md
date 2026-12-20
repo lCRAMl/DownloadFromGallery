@@ -1,0 +1,148 @@
+# DownloadFromGallery
+
+Windows-Desktopprogramm (PyQt6), das Bilder aus Coppermine-Galerien in voller
+Auflösung herunterlädt: ein einzelnes Album (`thumbnails.php?album=X`) oder die
+ganze Gallery (`index.php`) mit allen Kategorien und Unterkategorien als
+Ordnerstruktur. Bot-Schutz (Cloudflare, RynGuard) wird über
+[FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) überwunden.
+
+## Projektstruktur
+
+```
+DownloadFromGallery.py   Einstiegspunkt: Konfiguration laden, Qt starten, Fenster zeigen
+AUTOBUILD.py             Baut die EXE mit PyInstaller (schreibt build_version.py)
+
+core/                    Programmlogik, ohne Qt
+  config.py              config.ini lesen/schreiben (AppConfig)
+  paths.py               Pfade zu config.ini und Ressourcen (Quellcode vs. EXE)
+  build_info.py          Name, Version, Commit (aus build_version.py)
+  models.py              AlbumInfo, JobSettings, AlbumProgress, Reporter (Meldungen eines Laufs)
+  runner.py              Ein Lauf: Clients aufbauen, Gallery oder Album, Abbruch
+  crawler.py             Kategorien/Alben ab index.php, Display-Seiten eines Albums
+  resolver.py            Display-Seite → URL des Vollbilds
+  downloader.py          Album herunterladen: Auflösen und Laden gleichzeitig, Slots, Wiederholungen
+  net.py                 Browser-Header, Rate-Limiter, fetch_text()
+  protection.py          Cloudflare/RynGuard erkennen, FlareSolverr, HybridClient
+  parsing.py             Reine HTML-Auswertung (Seitenzahl, Links, Vollbild?)
+  files.py               Ordner-/Dateinamen, Windows-Pfadlimit, Bildprüfung, .complete
+
+ui/                      Qt-Oberfläche
+  ui.py                  Hauptfenster (MainWindow), Farbschema
+  controls.py            Bedienelemente aus qt-controls-pyrs, für dieses Programm eingestellt
+  progress.py            Gesamtfortschritt und ein Balken je Download-Slot
+  tree.py                Gallery-Struktur als Baum
+  logview.py             Farbiges Log
+  splash.py              Splash hinter dem ℹ-Knopf (Paket qt_splash)
+  workers.py             DownloadThread und der Weg der Meldungen ins Fenster
+
+assets/                  Icon
+tests/                   pytest-Tests (mit kleinem Coppermine-Testserver)
+```
+
+`core/` importiert nichts aus `ui/` und kein Qt. Neue Logik gehört dorthin und
+lässt sich ohne Fenster testen.
+
+## Einrichten
+
+```
+git clone https://github.com/lCRAMl/DownloadFromGallery.git
+cd DownloadFromGallery
+pip install -r requirements-dev.txt
+```
+
+Die beiden eigenen Pakete liegen als eigene Projekte neben diesem und werden
+für die Entwicklung editierbar installiert (Änderungen wirken sofort):
+
+```
+pip install -e ..\QtControlsPyRS          # qt_controls_pyrs: Bedienelemente
+pip install -e ..\SplashScreenPython      # qt_splash: Splash-Screen
+```
+
+Das Splash-Video `SplashScreenPython\assets\splashvid\splash_ChloeGraceMoretz_90percent.webp`
+(mit Tracking-Datei daneben) wird über den Installationsort von `qt_splash`
+gefunden, braucht also die editierbare Installation. Welches Video, steht in
+`ui/splash.py`.
+
+## Starten
+
+```
+python DownloadFromGallery.py
+```
+
+## Ablauf eines Albums
+
+1. Alle Thumbnail-Seiten laden und die Display-Seiten (`displayimage.php?pid=…`) sammeln.
+2. **Gleichzeitig** Display-Seiten auflösen (Feld „Parallele URL-Auflösung") und
+   Bilder herunterladen (Feld „Parallele Downloads" = Anzahl der Slots). Ein Bild
+   wird geladen, sobald seine Seite aufgelöst ist.
+3. Jedes Bild landet erst als `.part`-Datei und wird nach der Bildprüfung
+   umbenannt. Nach einem Abbruch liegt also nie eine halbe Bilddatei herum.
+4. Sind alle gefundenen Bilder da, bekommt der Ordner eine `.complete`-Datei und
+   wird beim nächsten Lauf übersprungen.
+
+Wiederholungen: Vorübergehende Fehler (Verbindung, Timeout, HTTP 5xx/429,
+Datenbank-Überlastung) bis zu 20-mal mit 15 s, 30 s … bis 300 s Pause.
+Dauerhafte Fehler (HTTP 404, Seite ohne erkennbares Bild, HTML statt Bild,
+Bot-Schutz) nur 3-mal mit kurzer Pause. Werden 5 Bilder hintereinander wegen
+eines Server-Problems aufgegeben, bricht der Lauf ab.
+
+Stopp bricht laufende Anfragen und Wartezeiten sofort ab.
+
+## Bot-Schutz und FlareSolverr
+
+Im Reiter **Proxy** die FlareSolverr-API eintragen (meist `http://localhost:8191/v1`).
+
+- **Vollmodus** (Standard): Alle HTML-Seiten laufen über FlareSolverr, Bilder direkt
+  mit dessen Cookies und User-Agent.
+- **Hybrid-Modus**: Seiten erst direkt; nur wenn ein Bot-Schutz antwortet, über FlareSolverr.
+
+**RynGuard** (z. B. christina-ricci.com) leitet jede PHP-Seite auf
+`/browser-check/` um, wo ein Frame von `*.rynguard.net` den Browser prüft.
+FlareSolverr erkennt das nicht von selbst („Challenge not detected!") und gibt
+sonst sofort die Prüfseite zurück. Das Programm erkennt die Prüfseite und fragt
+noch einmal mit `waitInSeconds` an (erst 8 s, dann 15 s): FlareSolverrs Browser
+wartet, bis die Prüfung durch ist, und liefert die echte Seite samt Pass-Cookie.
+Alle weiteren Seiten derselben FlareSolverr-Sitzung kommen ohne Wartezeit. Die
+Bilder selbst prüft RynGuard nicht. `waitInSeconds` braucht eine neuere
+FlareSolverr-3.x-Version; eine ältere ignoriert den Parameter, dann meldet das
+Log „RynGuard-Prüfung auch nach Wartezeit nicht bestanden".
+
+## Konfiguration (`config.ini`)
+
+Beim Start aus dem Quellcode liegt sie im Projektordner, bei der EXE neben der
+EXE. Das Fenster schreibt seine Eingaben beim Start eines Laufs und beim
+Schließen hinein. `AUTOBUILD.py` kopiert die `config.ini` aus dem
+Projektordner nach `output/`. Sie ist nicht im Repository.
+
+| Abschnitt    | Schlüssel                                                       | Bedeutung                                            |
+|--------------|-----------------------------------------------------------------|------------------------------------------------------|
+| `[Download]` | `url`, `dest_folder`, `prefix`                                  | Zuletzt benutzte URL, Zielordner, Datei-Prefix (Album-Modus) |
+|              | `parallel`, `resolve_parallel`                                  | Parallele Downloads (1–20), parallele URL-Auflösung (1–10) |
+|              | `download_delay_s`, `rate_limit_s`                              | Pause je Slot nach einem Bild; Rate-Limiter (0 = aus) |
+|              | `verify_ssl`, `dry_run`                                         | SSL prüfen; nur crawlen                              |
+| `[Proxy]`    | `proxy_url`, `flaresolverr_url`, `flaresolverr_hybrid`          | HTTP-/SOCKS-Proxy, FlareSolverr-API, Hybrid-Modus    |
+| `[Splash]`   | `font_family`, `font_size_pt`, `text_color`, `outline_color`    | Schrift im Splash; leere Schriftart = Systemschrift  |
+
+Der Rate-Limiter gilt für alle Anfragen zusammen: Mit 1 s kommt höchstens eine
+Anfrage pro Sekunde, egal wie viele Slots laufen. Er wird bei Fehlern langsamer
+und bei Erfolg wieder schneller.
+
+## Tests
+
+```
+python -m pytest
+```
+
+Die GUI-Tests laufen ohne sichtbares Fenster (Qt-Plattform `offscreen`). Die
+Download-Tests starten einen kleinen Coppermine-Server auf `127.0.0.1`.
+
+## Build
+
+```
+python AUTOBUILD.py
+```
+
+Erzeugt `output/GalleryDownloader_<git-version>.exe`, kopiert die `config.ini`
+aus dem Projektordner daneben und legt eine Startmenü-Verknüpfung an. Die
+Version kommt aus `git describe --tags`. Das Splash-Video wird aus dem
+SplashScreenPython-Projekt in die EXE gepackt.
