@@ -193,7 +193,7 @@ class MainWindow(QWidget):
         tree_group = Group("Gallery-Struktur")
         tree_layout = QVBoxLayout(tree_group)
         self.tree = GalleryTreeWidget()
-        self.tree.selection_changed.connect(self._on_selection_changed)
+        self.tree.checked_changed.connect(self._on_selection_changed)
         tree_layout.addWidget(self.tree, 1)
 
         select_row = QHBoxLayout()
@@ -488,7 +488,7 @@ class MainWindow(QWidget):
         self._save_config()
 
         self.log.clear()
-        self.tree.clear_tree()
+        self.tree.clear()
         self._loaded_for = None
         self._loading_for = self._structure_key()
         self._load_counts = [0, 0]

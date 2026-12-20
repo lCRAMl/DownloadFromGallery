@@ -30,7 +30,7 @@ ui/                      Qt-Oberfläche
   ui.py                  Hauptfenster (MainWindow), Farbschema
   controls.py            Bedienelemente aus qt-controls-pyrs, für dieses Programm eingestellt
   progress.py            Gesamtfortschritt und ein Balken je Download-Slot
-  tree.py                Gallery-Struktur als Baum mit Häkchen zur Auswahl
+  tree.py                Gallery-Struktur: Zustand der Alben, Vorauswahl (auf HaloTreeWidget)
   logview.py             Farbiges Log
   splash.py              Splash hinter dem ℹ-Knopf (Paket qt_splash)
   workers.py             JobThread und der Weg der Meldungen ins Fenster
@@ -83,6 +83,12 @@ python DownloadFromGallery.py
    mindestens ein Album angehakt ist; nach einer Änderung von URL oder
    Zielordner muss neu geladen werden. Fertig geladene Alben werden danach
    abgewählt, ein zweiter Download holt also nur noch den Rest.
+
+**Rechtsklick** auf eine Kategorie oder ein Album, dessen Ordner es schon
+gibt (also sobald dort etwas heruntergeladen ist): **📂 Im Explorer öffnen**.
+
+Der Baum ist der `HaloTreeWidget` aus qt-controls-pyrs; `ui/tree.py` setzt
+nur die Gallery-Teile darauf (Zustand, Symbole, Vorauswahl).
 
 Solange ein Lauf läuft, wird sein Knopf zu **⏹ Stopp**, der andere ist
 gesperrt, und die Häkchen lassen sich nicht ändern. Auch ein abgebrochenes

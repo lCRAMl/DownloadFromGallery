@@ -123,9 +123,8 @@ def test_tree_marks_albums(window):
     r.album_finished(broken, False)
     window._pump()
 
-    items = window.tree._album_items
-    assert items["a"].text(0).startswith("✓")
-    assert items["b"].text(0).startswith("⚠")
+    assert window.tree.entry("a").text(0).startswith("✓")
+    assert window.tree.entry("b").text(0).startswith("⚠")
 
 
 def test_log_keeps_colours_and_scrolls(window):
@@ -172,20 +171,20 @@ def test_load_then_download_through_the_window(gallery, qtbot, tmp_path):
     assert w.selection_label.text() == "2 von 2 Alben gewählt"
     assert w.status.text().startswith("Struktur geladen: 2 Alben, 2 gewählt")
 
-    w.tree._album_items[gallery.album_url].setCheckState(0, Qt.CheckState.Unchecked)
+    w.tree.entry(gallery.album_url).setCheckState(0, Qt.CheckState.Unchecked)
     qtbot.wait(20)
     assert w.selection_label.text() == "1 von 2 Alben gewählt"
 
     w._on_download_clicked()
     assert w.download_btn.is_busy() and not w.load_btn.isEnabled()
-    assert not (w.tree._album_items[gallery.album_url].flags() & Qt.ItemFlag.ItemIsUserCheckable)
+    assert not (w.tree.entry(gallery.album_url).flags() & Qt.ItemFlag.ItemIsUserCheckable)
     qtbot.waitUntil(lambda: w._worker is None, timeout=20000)
 
     assert not (tmp_path / "out" / "Cat One" / "Album One").exists()
     assert len(list((tmp_path / "out" / "Cat One" / "Album 2").glob("*.jpg"))) == 2
     assert w.status.text() == "Download fertig"
     assert "✅ Fertig." in w.log.toPlainText()
-    album2 = w.tree._album_items[f"{gallery.base_url}/gallery/thumbnails.php?album=2"]
+    album2 = w.tree.entry(f"{gallery.base_url}/gallery/thumbnails.php?album=2")
     assert album2.text(0).startswith("✓")
     assert album2.checkState(0) == Qt.CheckState.Unchecked      # fertig → abgewählt
     assert album2.flags() & Qt.ItemFlag.ItemIsUserCheckable     # wieder wählbar
@@ -241,11 +240,11 @@ def test_category_checkbox_selects_its_albums(window):
     window._pump()
 
     tree = window.tree
-    kat = tree._node_cache[("Kat",)]
+    kat = tree.group(["Kat"])
     assert kat.checkState(0) == Qt.CheckState.PartiallyChecked   # das fertige Album ist nicht gewählt
     kat.setCheckState(0, Qt.CheckState.Checked)
     assert len(tree.selected_albums()) == 4
-    tree._node_cache[("Kat", "Sub")].setCheckState(0, Qt.CheckState.Unchecked)
+    tree.group(["Kat", "Sub"]).setCheckState(0, Qt.CheckState.Unchecked)
     assert [a.name for a in tree.selected_albums()] == ["Fertig"]
 
     tree.select("pending")
@@ -334,8 +333,8 @@ def test_tree_shows_the_category_being_crawled(window):
     window._pump()
 
     tree = window.tree
-    node = tree._node_cache[("Kat 7", "Unterkategorie")]
-    assert tree._active_category is node and _visible(tree, node)
+    node = tree.group(["Kat 7", "Unterkategorie"])
+    assert tree.highlighted() is node and _visible(tree, node)
 
 
 def test_tree_shows_the_active_album_even_after_scrolling_away(window):
@@ -351,9 +350,9 @@ def test_tree_shows_the_active_album_even_after_scrolling_away(window):
     r.album_started(albums[55], 56, 80)
     window._pump()
 
-    item = window.tree._album_items["a55"]
+    item = window.tree.entry("a55")
     assert _visible(window.tree, item)
-    assert window.tree._active_category is None
+    assert window.tree.highlighted() is item
 
 
 def test_album_mode_puts_the_album_into_the_tree(gallery, reporter, tmp_path):
@@ -367,3 +366,33 @@ def test_album_mode_puts_the_album_into_the_tree(gallery, reporter, tmp_path):
 
     found = reporter.names("album_found")
     assert [e[1].dest_folder for e in found] == [tmp_path / "Mein Album"]
+
+
+def test_right_click_opens_downloaded_folders_in_explorer(gallery, qtbot, tmp_path, monkeypatch):
+    gallery.extra_albums = {2: [101]}
+    w = _window_for(gallery, qtbot, tmp_path, gallery.index_url)
+    _load(w, qtbot)
+    tree = w.tree
+    category = tree.group(["Cat One"])
+    album1 = tree.entry(gallery.album_url)
+
+    # Die Ordner der Gallery stehen am Baum: Kategorie = Elternordner der Alben
+    assert tree.folder(category) == tmp_path / "out" / "Cat One"
+    assert tree.folder(album1) == tmp_path / "out" / "Cat One" / "Album One"
+    # Noch nichts heruntergeladen: kein Menü
+    assert tree.context_menu(category) is None and tree.context_menu(album1) is None
+
+    tree.select("none")
+    tree.set_checked(gallery.album_url, True)
+    w._on_download_clicked()
+    qtbot.waitUntil(lambda: w._worker is None, timeout=20000)
+
+    opened = []
+    monkeypatch.setattr("qt_controls_pyrs.halotreewidget.QDesktopServices.openUrl",
+                        lambda url: opened.append(url.toLocalFile()))
+    tree.context_menu(category).actions()[0].trigger()
+    tree.context_menu(album1).actions()[0].trigger()
+    assert [Path(p) for p in opened] == [tmp_path / "out" / "Cat One",
+                                         tmp_path / "out" / "Cat One" / "Album One"]
+    # Album 2 wurde nicht geladen – sein Ordner fehlt, also kein Menü
+    assert tree.context_menu(tree.entry(f"{gallery.base_url}/gallery/thumbnails.php?album=2")) is None

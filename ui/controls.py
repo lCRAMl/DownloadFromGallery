@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from qt_controls_pyrs import (
     CompactButton, CompactCheckBox, CompactDoubleSpinBox, CompactGroupBox, CompactLineEdit,
-    CompactSpinBox, HaloScrollBar, HaloTabWidget, PulseHaloButton,
+    CompactSpinBox, HaloScrollBar, HaloTabWidget, HaloTreeWidget, PulseHaloButton,
 )
 
 # Dieselbe Farbe wie QPalette.Highlight des Programms (ui.py).
@@ -83,6 +83,12 @@ class Group(CompactGroupBox):
 
 class Tabs(HaloTabWidget):
     """Reiter Download / Proxy mit gleitendem Strich."""
+    ACCENT = ACCENT
+
+
+class Tree(HaloTreeWidget):
+    """Der Baum der Gallery-Struktur: Häkchen zum Auswählen, Hervorhebung,
+    Rechtsklick "Im Explorer öffnen" (siehe ui/tree.py)."""
     ACCENT = ACCENT
 
 
