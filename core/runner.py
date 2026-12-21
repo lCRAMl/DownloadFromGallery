@@ -98,11 +98,6 @@ async def open_session(
     if proxy:
         base_kwargs["proxy"] = proxy
 
-    # Gemeinsamer Cookie-Jar zwischen Crawl- und Download-Client damit
-    # Cookies die der HybridClient von FlareSolverr holt automatisch auch für
-    # Bild-Downloads gelten.
-    shared_cookies = httpx.Cookies()
-
     fs_client: FlareSolverrClient | None = None
     fs_url = settings.flaresolverr_url.strip()
     if fs_url:
@@ -113,8 +108,12 @@ async def open_session(
             reporter.info("   Vollmodus: alle HTML-Anfragen über FlareSolverr (langsam aber zuverlässig)")
         fs_client = FlareSolverrClient(endpoint=fs_url, reporter=reporter)
 
-    async with httpx.AsyncClient(**base_kwargs, timeout=30, cookies=shared_cookies) as direct_client, \
-               httpx.AsyncClient(**base_kwargs, timeout=60, cookies=shared_cookies) as dl_client:
+    # EIN Client für Seiten und Bilder: Cookies, die der HybridClient von
+    # FlareSolverr übernimmt (cf_clearance, RynGuard-Pass), müssen auch bei den
+    # Bild-Downloads ankommen. Zwei Clients mit "gemeinsamem" httpx.Cookies
+    # teilen sie nicht – httpx kopiert die Cookies beim Anlegen eines Clients.
+    # Die Zeitlimits setzt jede Anfrage selbst (Seiten 30 s, Bilder 60 s).
+    async with httpx.AsyncClient(**base_kwargs, timeout=60) as direct_client:
         client = direct_client
         if fs_client:
             await fs_client.open()
@@ -125,7 +124,7 @@ async def open_session(
         try:
             yield DownloadContext(
                 client=client,
-                dl_client=dl_client,
+                dl_client=direct_client,
                 headers=headers,
                 reporter=reporter,
                 abort=abort,

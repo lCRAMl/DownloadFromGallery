@@ -213,3 +213,18 @@ def test_album_mode_loads_one_album_without_network(gallery, reporter, tmp_path)
         (gallery.album_url, tmp_path / "Mein Album", "new")
     ]
     assert not gallery.requests
+
+
+def test_cookies_from_flaresolverr_reach_the_image_downloads(gallery, reporter, tmp_path, fast_retries):
+    """Seiten über FlareSolverr, Bilder direkt – nur mit dessen Cookie (cf_clearance).
+
+    Früher liefen Seiten und Bilder über zwei httpx-Clients mit "gemeinsamem"
+    Cookie-Jar; httpx kopiert die Cookies aber, die Bilder bekamen 403.
+    """
+    gallery.images_need_cookie = True
+    settings = settings_for(gallery.album_url, tmp_path, flaresolverr_url=f"{gallery.base_url}/v1")
+
+    run(settings, reporter)
+
+    assert gallery.requests["POST request.get"] >= 2          # Seiten liefen über FlareSolverr
+    assert sorted(p.name for p in tmp_path.glob("*.jpg")) == [f"img_{n:03d}.jpg" for n in range(1, 7)]

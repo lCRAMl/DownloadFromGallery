@@ -305,7 +305,7 @@ async def fetch_text(
                 reporter.error(
                     f"  🛡 {kind}-Schutz erkannt (HTTP {r.status_code}, "
                     f"kein echter Seiteninhalt) → {url.split('?')[0]}\n"
-                    f"     {protection_hint(kind)}"
+                    f"     {protection_hint(kind, with_flaresolverr=getattr(client, 'fs', None) is not None)}"
                 )
                 return None
 

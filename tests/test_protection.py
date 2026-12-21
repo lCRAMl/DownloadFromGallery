@@ -7,7 +7,7 @@ import httpx
 
 from core.net import fetch_text
 from core.protection import (
-    CLOUDFLARE, RYNGUARD, RYNGUARD_WAITS_S, FlareSolverrClient, HybridClient, detect_protection,
+    CLOUDFLARE, RYNGUARD, PROTECTION_WAITS_S, FlareSolverrClient, HybridClient, detect_protection,
     looks_like_rynguard,
 )
 
@@ -80,7 +80,7 @@ def test_flaresolverr_waits_until_rynguard_check_is_done():
 
     assert response.text == GALLERY_PAGE
     assert "waitInSeconds" not in calls[0]
-    assert calls[1]["waitInSeconds"] == RYNGUARD_WAITS_S[0]
+    assert calls[1]["waitInSeconds"] == PROTECTION_WAITS_S[0]
     assert calls[1]["maxTimeout"] >= 60000
     assert fs.cookies["rg_pass"]["value"] == "ok"
     assert fs.session_ua == "FS-Browser/1.0"
@@ -97,14 +97,14 @@ def test_flaresolverr_without_rynguard_does_not_wait():
 
 def test_flaresolverr_gives_up_after_all_waits(reporter):
     calls = []
-    answers = [(CHECK_URL, RYNGUARD_PAGE)] * (1 + len(RYNGUARD_WAITS_S))
+    answers = [(CHECK_URL, RYNGUARD_PAGE)] * (1 + len(PROTECTION_WAITS_S))
     fs = _client_with(list(answers), calls)
     fs.reporter = reporter
 
     response = asyncio.run(fs.get("https://www.example.org/photo/index.php"))
 
     assert looks_like_rynguard(response.text)
-    assert [c.get("waitInSeconds") for c in calls] == [None, *RYNGUARD_WAITS_S]
+    assert [c.get("waitInSeconds") for c in calls] == [None, *PROTECTION_WAITS_S]
     assert "nicht bestanden" in reporter.texts()
 
 
@@ -143,3 +143,51 @@ def test_fetch_text_reports_rynguard_with_hint(reporter):
     assert asyncio.run(main()) is None
     assert "RynGuard-Schutz erkannt" in reporter.texts()
     assert "FlareSolverr" in reporter.texts()
+
+
+# Ausschnitt einer Cloudflare-Prüfseite, wie sie ein deutscher Browser bekommt
+# (margotsource.net) – FlareSolverr erkennt sie nicht am Titel.
+CLOUDFLARE_DE = (
+    "<!DOCTYPE html><html lang=\"de-DE\"><head><title>Nur einen Moment…</title></head><body>"
+    "<div class=\"cf-turnstile\"></div><noscript>Enable JavaScript and cookies to continue</noscript>"
+    "<script>window._cf_chl_opt={cvId: '3'};</script></body></html>"
+)
+
+
+def test_german_cloudflare_page_is_detected():
+    assert detect_protection(200, CLOUDFLARE_DE, {}, "https://margot.example/gallery/index.php") == CLOUDFLARE
+
+
+def test_flaresolverr_waits_for_cloudflare_it_did_not_detect(reporter):
+    calls = []
+    url = "https://margot.example/gallery/index.php"
+    fs = _client_with([(url, CLOUDFLARE_DE), (url, GALLERY_PAGE)], calls)
+    fs.reporter = reporter
+
+    response = asyncio.run(fs.get(url))
+
+    assert response.text == GALLERY_PAGE
+    assert [c.get("waitInSeconds") for c in calls] == [None, PROTECTION_WAITS_S[0]]
+    assert "Cloudflare-Prüfung bestanden" in reporter.texts()
+
+
+def test_hint_with_flaresolverr_does_not_ask_to_start_it():
+    from core.protection import protection_hint
+
+    assert "muss FlareSolverr laufen" in protection_hint(CLOUDFLARE)
+    assert "muss FlareSolverr laufen" not in protection_hint(CLOUDFLARE, with_flaresolverr=True)
+
+
+def test_client_hints_follow_the_user_agent():
+    from core.protection import align_client_hints
+
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/153.0.0.0 Safari/537.36",
+               "sec-ch-ua": '"Chromium";v="124"', "sec-ch-ua-platform": '"macOS"'}
+    align_client_hints(headers)
+    assert '"Google Chrome";v="153"' in headers["sec-ch-ua"]
+    assert headers["sec-ch-ua-platform"] == '"Windows"'
+
+    firefox = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; rv:125.0) Gecko/20100101 Firefox/125.0",
+               "sec-ch-ua": "x", "sec-ch-ua-platform": "y"}
+    align_client_hints(firefox)
+    assert "sec-ch-ua" not in firefox and "sec-ch-ua-platform" not in firefox

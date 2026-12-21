@@ -1,5 +1,7 @@
 import io
+import json
 import os
+import urllib.request
 import random
 import threading
 import time
@@ -39,6 +41,9 @@ class FakeGallery:
     images: dict[int, str] = field(default_factory=dict)
     resolve_delay: float = 0.0
     image_delay: float = 0.0
+    # Bilder nur mit dem Cookie, das der nachgebaute FlareSolverr (POST /v1)
+    # ausgibt – wie Cloudflare mit cf_clearance
+    images_need_cookie: bool = False
     requests: Counter = field(default_factory=Counter)
     base_url: str = ""
 
@@ -70,6 +75,21 @@ def _handler_for(site: FakeGallery):
 
         def do_HEAD(self):
             self.do_GET(head=True)
+
+        def do_POST(self):
+            """Nachgebauter FlareSolverr: holt die Seite und gibt ein Cookie aus."""
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            site.requests["POST " + payload["cmd"]] += 1
+            answer: dict = {"status": "ok", "session": "s1"}
+            if payload["cmd"] == "request.get":
+                with urllib.request.urlopen(payload["url"]) as page:
+                    html = page.read().decode()
+                answer["solution"] = {
+                    "url": payload["url"], "status": 200, "response": html, "headers": {},
+                    "userAgent": "Mozilla/5.0 (Windows NT 10.0) Chrome/153.0.0.0 Safari/537.36",
+                    "cookies": [{"name": "cf_clearance", "value": "ok", "domain": "127.0.0.1", "path": "/"}],
+                }
+            self._send(200, json.dumps(answer).encode(), "application/json")
 
         def do_GET(self, head: bool = False):
             url = urlparse(self.path)
@@ -108,6 +128,15 @@ def _handler_for(site: FakeGallery):
             if path.startswith("/gallery/albums/a/") and path.endswith(".jpg"):
                 pid = int(path.rsplit("/", 1)[1].split(".")[0])
                 behaviour = site.images.get(pid, "ok")
+                if site.images_need_cookie and "cf_clearance=ok" not in (self.headers.get("Cookie") or ""):
+                    self.send_response(403)
+                    body = b"<html><title>Just a moment...</title></html>"
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("cf-mitigated", "challenge")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return None
                 if behaviour == "404":
                     return self._send(404, b"not found")
                 if behaviour == "html":

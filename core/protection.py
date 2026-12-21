@@ -9,15 +9,24 @@
 # eine Prüfung; erst wenn sie "pass" meldet, springt die Seite per JavaScript
 # auf die gewünschte Adresse (…?__fg=…), und der Browser hat sein Pass-Cookie.
 # FlareSolverr kennt RynGuard nicht ("Challenge not detected!") und gibt
-# sofort das HTML der Prüfseite zurück. Deshalb wird für RynGuard noch einmal
-# mit waitInSeconds angefragt: FlareSolverrs Browser wartet, bis die Prüfung
-# durchgelaufen ist, und liefert dann die echte Seite samt Cookie. Danach
-# kommen alle Seiten derselben FlareSolverr-Session ohne Wartezeit durch.
-# Bilder liefert der Server ohne Prüfung aus; die laufen weiter direkt.
+# sofort das HTML der Prüfseite zurück.
+#
+# Cloudflare (z.B. margotsource.net): FlareSolverr erkennt die Prüfseite nur
+# am englischen Titel "Just a moment...". Läuft sein Browser auf einem
+# deutschen Windows, liefert Cloudflare "Nur einen Moment…" – wieder
+# "Challenge not detected!", und die ungelöste Prüfseite kommt zurück.
+#
+# Für beide gilt deshalb: Erkennt dieses Programm in der Antwort von
+# FlareSolverr noch eine Schutzseite, fragt es mit waitInSeconds erneut an.
+# FlareSolverrs Browser bleibt dann auf der Seite, bis die Prüfung im
+# Hintergrund durchgelaufen ist, und liefert die echte Seite samt Cookie
+# (RynGuard-Pass bzw. cf_clearance). Danach kommen alle Seiten derselben
+# FlareSolverr-Session ohne Wartezeit durch. Bilder laufen weiter direkt.
 
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import TYPE_CHECKING
 
@@ -140,14 +149,46 @@ def detect_protection(status: int, body: str, headers: dict | None = None, url: 
     return None
 
 
-def protection_hint(kind: str) -> str:
+def protection_hint(kind: str, with_flaresolverr: bool = False) -> str:
     """Was der Benutzer tun kann, wenn der Schutz nicht überwunden wurde."""
-    if kind == RYNGUARD:
-        return ("Tipp: Für RynGuard muss FlareSolverr laufen (FlareSolverr-API im Reiter Proxy). "
-                "Er wartet dann, bis die Browser-Prüfung durchgelaufen ist.")
-    return ("Tipp: FlareSolverr muss laufen und erreichbar sein (FlareSolverr-API im Reiter "
-            "Proxy), um diese Seite zu laden. Bei sehr vielen Alben ggf. auch den "
-            "Rate-Limit-Delay erhöhen, wenn die Seite bereits mit FlareSolverr geladen werden konnte.")
+    if with_flaresolverr:
+        return (f"FlareSolverr hat die {kind}-Prüfung auch nach Wartezeit nicht gelöst. "
+                f"Tipp: Seite einmal im normalen Browser öffnen und prüfen, ob dort eine "
+                f"Aufgabe zum Anklicken erscheint – die kann FlareSolverr nicht lösen. "
+                f"Sonst den Rate-Limit-Delay erhöhen.")
+    return (f"Tipp: Für {kind} muss FlareSolverr laufen (FlareSolverr-API im Reiter Proxy). "
+            f"Er löst die Prüfung in einem echten Browser.")
+
+
+# ==========================
+# Header passend zum User-Agent
+# ==========================
+
+_CLIENT_HINTS = ("sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")
+
+
+def align_client_hints(headers: dict) -> None:
+    """Passt sec-ch-ua, -mobile und -platform an den User-Agent in headers an.
+
+    Chrome sendet sie mit seiner Version und seinem System; Firefox und Safari
+    senden keine. Widersprechen sie dem User-Agent (Chrome 124 auf macOS in
+    den Hints, Chrome 153 auf Windows im User-Agent), sieht das nach Bot aus.
+    """
+    ua = headers.get("User-Agent", "")
+    chrome = re.search(r"Chrome/(\d+)", ua)
+    if not chrome or "Firefox" in ua:
+        for key in _CLIENT_HINTS:
+            headers.pop(key, None)
+        return
+    major = chrome.group(1)
+    headers["sec-ch-ua"] = f'"Chromium";v="{major}", "Google Chrome";v="{major}", "Not-A.Brand";v="99"'
+    headers["sec-ch-ua-mobile"] = "?1" if "Mobile" in ua else "?0"
+    platform = ("Windows" if "Windows" in ua else "macOS" if "Mac OS X" in ua
+                else "Android" if "Android" in ua else "Linux" if "Linux" in ua else None)
+    if platform:
+        headers["sec-ch-ua-platform"] = f'"{platform}"'
+    else:
+        headers.pop("sec-ch-ua-platform", None)
 
 
 # ==========================
@@ -165,9 +206,10 @@ def protection_hint(kind: str) -> str:
 #     und User-Agent – das ist 100x schneller als jeden Download durch
 #     einen Browser zu routen.
 
-# Wartezeiten (s), mit denen FlareSolverr nacheinander auf das Ende der
-# RynGuard-Prüfung wartet. Meist reicht der erste Versuch.
-RYNGUARD_WAITS_S = (8, 15)
+# Wartezeiten (s), mit denen FlareSolverr nacheinander auf das Ende einer
+# Prüfung wartet, die er nicht selbst erkannt hat (RynGuard, Cloudflare auf
+# Deutsch). Meist reicht der erste Versuch.
+PROTECTION_WAITS_S = (8, 15)
 
 
 class FlareSolverrError(Exception):
@@ -193,6 +235,10 @@ class FlareSolverrResponse:
             raise httpx.HTTPStatusError(f"HTTP {self.status_code}", request=None, response=None)  # type: ignore[arg-type]
 
 
+def _protection_of(response: FlareSolverrResponse) -> str | None:
+    return detect_protection(response.status_code, response.text, response.headers, response.url)
+
+
 class FlareSolverrClient:
     """
     Adapter der das FlareSolverr-Protokoll kapselt (.get() für HTML-Seiten).
@@ -215,7 +261,7 @@ class FlareSolverrClient:
         self.session_ua: str = ""
         # Eigener httpx-Client zum Reden mit FlareSolverr selbst; die Zeit
         # reicht auch für die längste RynGuard-Wartezeit.
-        self._http = httpx.AsyncClient(timeout=max_timeout_ms / 1000 + max(RYNGUARD_WAITS_S) + 30)
+        self._http = httpx.AsyncClient(timeout=max_timeout_ms / 1000 + max(PROTECTION_WAITS_S) + 30)
 
     async def open(self) -> None:
         """FlareSolverr-Session erstellen. Sie hält den Browser-Tab über mehrere
@@ -247,21 +293,24 @@ class FlareSolverrClient:
         Zusätzliche kwargs (timeout, headers, follow_redirects) werden ignoriert
         weil FlareSolverr seine eigenen Defaults benutzt.
 
-        Kommt die Prüfseite von RynGuard zurück, wird noch einmal angefragt und
-        FlareSolverr wartet, bis die Prüfung im Browser durchgelaufen ist.
+        Kommt noch eine Schutzseite zurück (RynGuard oder eine Cloudflare-
+        Prüfung, die FlareSolverr nicht erkannt hat), wird noch einmal
+        angefragt, und FlareSolverr wartet, bis die Prüfung im Browser
+        durchgelaufen ist.
         """
         response = await self._request(url)
-        if not looks_like_rynguard(response.text, response.url):
+        kind = _protection_of(response)
+        if kind is None:
             return response
 
-        for wait_s in RYNGUARD_WAITS_S:
-            self._info(f"   🛡 RynGuard-Prüfung erkannt – FlareSolverr wartet {wait_s} s, "
-                       f"bis sie im Browser durchgelaufen ist …")
+        for wait_s in PROTECTION_WAITS_S:
+            self._info(f"   🛡 {kind}-Prüfung erkannt, FlareSolverr hat sie nicht selbst gelöst – "
+                       f"er wartet {wait_s} s im Browser, bis sie durchgelaufen ist …")
             response = await self._request(url, wait_s=wait_s)
-            if not looks_like_rynguard(response.text, response.url):
-                self._info("   ✓ RynGuard-Prüfung bestanden")
+            if _protection_of(response) is None:
+                self._info(f"   ✓ {kind}-Prüfung bestanden")
                 return response
-        self._info("   ✗ RynGuard-Prüfung auch nach Wartezeit nicht bestanden")
+        self._info(f"   ✗ {kind}-Prüfung auch nach Wartezeit nicht bestanden")
         return response
 
     async def _request(self, url: str, wait_s: int = 0) -> FlareSolverrResponse:
@@ -404,9 +453,11 @@ class HybridClient:
     def _take_over_session(self) -> None:
         """Cookies und User-Agent von FlareSolverr für direkte Anfragen übernehmen.
 
-        Der direkte Client teilt seinen Cookie-Jar mit dem Download-Client;
-        der User-Agent landet in den Seiten-Headern, aus denen auch die
-        Bild-Header abgeleitet werden.
+        Der direkte Client lädt auch die Bilder, bekommt also die Cookies
+        (cf_clearance gilt nur zusammen mit dem User-Agent, für den es
+        ausgestellt wurde). Der User-Agent landet in den Seiten-Headern, aus
+        denen auch die Bild-Header abgeleitet werden; die Client Hints
+        (sec-ch-ua …) werden ihm angepasst, sonst widersprechen sie ihm.
         """
         for c in self.fs.cookies.values():
             self.direct.cookies.set(
@@ -414,6 +465,7 @@ class HybridClient:
             )
         if self.fs.session_ua:
             self.headers["User-Agent"] = self.fs.session_ua
+            align_client_hints(self.headers)
 
     async def _refresh_via_flaresolverr(self, url: str):
         """

@@ -142,6 +142,16 @@ Bilder selbst prüft RynGuard nicht. `waitInSeconds` braucht eine neuere
 FlareSolverr-3.x-Version; eine ältere ignoriert den Parameter, dann meldet das
 Log „RynGuard-Prüfung auch nach Wartezeit nicht bestanden".
 
+**Cloudflare auf Deutsch** (z. B. margotsource.net): FlareSolverr erkennt
+Cloudflares Prüfseite nur am englischen Titel „Just a moment...“. Auf einem
+deutschen Windows bekommt sein Browser „Nur einen Moment…“, meldet
+„Challenge not detected!“ und gibt die ungelöste Prüfseite zurück. Das
+Programm erkennt sie trotzdem (an Turnstile- und Challenge-Merkmalen) und
+fragt wie bei RynGuard mit Wartezeit erneut an; nach ~8 s ist die echte Seite
+samt `cf_clearance` da. Hier schützt Cloudflare auch die Bilder: Sie laufen
+direkt, aber mit diesem Cookie und FlareSolverrs User-Agent – Seiten und
+Bilder teilen sich dafür einen httpx-Client.
+
 ## Konfiguration (`config.ini`)
 
 Beim Start aus dem Quellcode liegt sie im Projektordner, bei der EXE neben der
