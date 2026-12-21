@@ -13,8 +13,8 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QSize, Qt
+from PyQt6.QtWidgets import QLabel, QProgressBar, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from core.models import SLOT_FAILED, SLOT_OK, SLOT_RETRY, SLOT_SKIPPED, AlbumInfo, AlbumProgress
 from ui.controls import Group, ScrollBar
@@ -52,6 +52,59 @@ def fmt_bytes(n: float) -> str:
     return f"{n:.1f} TB"
 
 
+class ElidedLabel(QLabel):
+    """Einzeilige Beschriftung, die zu langen Text in der Mitte mit „…“ kürzt.
+
+    Ein gewöhnliches QLabel verlangt Platz für seinen ganzen Text. Ein langer
+    Albumpfad oder Dateiname machte so das ganze Fenster breiter, und es
+    sprang bei jedem neuen Album. Diese Beschriftung nimmt die Breite, die das
+    Layout ihr gibt; Anfang und Ende des Textes bleiben sichtbar.
+    text() liefert immer den vollen Text.
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full = ""
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:
+        self._full = text
+        self._elide()
+
+    def text(self) -> str:
+        return self._full
+
+    def shown_text(self) -> str:
+        """Was tatsächlich dasteht (gekürzt, wenn der Platz nicht reicht)."""
+        return super().text()
+
+    def _elide(self) -> None:
+        width = self.contentsRect().width()
+        if width <= 0:          # noch nicht im Layout – erst beim ersten resizeEvent kürzen
+            shown = self._full
+        else:
+            shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideMiddle, width)
+        if shown != super().text():
+            super().setText(shown)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._elide()        # andere Schrift (Stylesheet) – neu kürzen
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().minimumSizeHint().height())
+
+    def sizeHint(self) -> QSize:
+        return QSize(0, super().sizeHint().height())
+
+
 def _set_state(bar: QProgressBar, state: str) -> None:
     if bar.property("state") == state:
         return
@@ -67,12 +120,11 @@ class SlotView(QWidget):
         super().__init__(parent)
         self.index = index
         self.filename = ""
+        self._label_color: str | None = ""      # "" = noch nie gesetzt
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
-        self.label = QLabel()
-        self.label.setTextFormat(Qt.TextFormat.PlainText)
-        self.label.setStyleSheet("font-size: 11px;")
+        self.label = ElidedLabel()
         self.bar = QProgressBar()
         self.bar.setFixedHeight(14)
         self.bar.setTextVisible(False)
@@ -88,7 +140,9 @@ class SlotView(QWidget):
         self.label.setText(text)
         self.label.setToolTip(text)
         color = _LABEL_COLORS.get(state)
-        self.label.setStyleSheet(f"font-size: 11px; color: {color};" if color else "font-size: 11px;")
+        if color != self._label_color:          # Stylesheet nur bei neuer Farbe – es ist teuer
+            self._label_color = color
+            self.label.setStyleSheet(f"font-size: 11px; color: {color};" if color else "font-size: 11px;")
 
     def set_idle(self) -> None:
         self.filename = ""
@@ -137,11 +191,10 @@ class ProgressPanel(QWidget):
         total_group = Group("Gesamtfortschritt")
         total = QVBoxLayout(total_group)
         total.setSpacing(4)
-        self.album_label = QLabel("bereit.")
-        self.album_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.album_label = ElidedLabel("bereit.")
         self.resolve_bar = self._total_bar("URLs aufgelöst: %v / %m")
         self.files_bar = self._total_bar("Dateien erledigt: %v / %m  (%p%)")
-        self.detail_label = QLabel("")
+        self.detail_label = ElidedLabel("")
         self.detail_label.setStyleSheet("color: #9aa4b0; font-size: 11px;")
         total.addWidget(self.album_label)
         total.addWidget(self.resolve_bar)
@@ -227,7 +280,8 @@ class ProgressPanel(QWidget):
     def album_started(self, album: AlbumInfo, number: int, total: int) -> None:
         prefix = f"Album {number}/{total}: " if total > 1 else "Album: "
         self.album_label.setText(prefix + album.breadcrumb)
-        self.album_label.setToolTip(str(album.dest_folder))
+        # Gekürzt steht der Pfad nicht ganz da – im Tooltip schon, mit Zielordner
+        self.album_label.setToolTip(f"{prefix}{album.breadcrumb}\n{album.dest_folder}")
         self._reset_totals()
         for slot in self.slots:
             slot.set_idle()

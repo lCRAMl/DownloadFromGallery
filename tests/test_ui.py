@@ -396,3 +396,27 @@ def test_right_click_opens_downloaded_folders_in_explorer(gallery, qtbot, tmp_pa
                                          tmp_path / "out" / "Cat One" / "Album One"]
     # Album 2 wurde nicht geladen – sein Ordner fehlt, also kein Menü
     assert tree.context_menu(tree.entry(f"{gallery.base_url}/gallery/thumbnails.php?album=2")) is None
+
+
+def test_long_album_path_does_not_widen_the_window(window):
+    """Ein langer Pfad in der Gesamtfortschritt-Zeile machte das Fenster breiter,
+    und es sprang bei jedem neuen Album."""
+    from PyQt6.QtWidgets import QApplication
+
+    window.show()
+    QApplication.processEvents()
+    width, minimum = window.width(), window.minimumSizeHint().width()
+    long_name = "Cast appear on SiriusXM's The Julia Cunningham Show at Greystone Mansion " * 3
+    r = window._reporter
+    r.album_started(AlbumInfo(long_name, "u1", Path("x"), ["Appearances", "2026"]), 2, 430)
+    r.slot_started(0, "datei_" + "x" * 200 + ".jpg")
+    r.progress(AlbumProgress(expected=10, downloaded=3, skipped=1, failed=2, no_image=1, resolve_failed=1))
+    window._pump()
+    QApplication.processEvents()
+
+    assert window.width() == width
+    assert window.minimumSizeHint().width() == minimum
+    label = window.progress_panel.album_label
+    assert label.text() == f"Album 2/430: Appearances / 2026 / {long_name}"   # voller Text bleibt abrufbar
+    assert "…" in label.shown_text() and label.shown_text().startswith("Album 2/430: Appearances")
+    assert long_name.strip() in label.toolTip()
