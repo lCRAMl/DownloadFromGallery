@@ -48,8 +48,8 @@ class AppConfig:
 
     # Text im Splash (ℹ-Knopf). Leere Schriftart = Standardschrift des Systems.
     # Farben als "#rrggbb" oder Qt-Farbname ("white", "black" ...).
-    DEFAULT_SPLASH_FONT_FAMILY: str = ""
-    DEFAULT_SPLASH_FONT_SIZE_PT: int = 20
+    DEFAULT_SPLASH_FONT_FAMILY: str = "Aptos"  # AptoSans-Regular.ttf im SplashScreenPython-Projekt
+    DEFAULT_SPLASH_FONT_SIZE_PT: int = 18
     DEFAULT_SPLASH_TEXT_COLOR: str = "#000000"
     DEFAULT_SPLASH_OUTLINE_COLOR: str = "#ffffff"
 

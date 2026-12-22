@@ -1,21 +1,34 @@
 # AUTOBUILD.py
 #
-# Baut die EXE mit PyInstaller: schreibt build_version.py (Version aus git),
-# bündelt Assets und das Splash-Video, kopiert die config.ini aus dem
-# Projektordner neben die EXE und legt eine Startmenü-Verknüpfung an.
-# Aufruf: python AUTOBUILD.py
+# Baut die EXE mit PyInstaller: rechnet den Splash-Text ins Video (Overlay),
+# schreibt build_version.py (Version aus git), bündelt Assets und das
+# Splash-Video, kopiert die config.ini aus dem Projektordner neben die EXE und
+# legt eine Startmenü-Verknüpfung an.
+#
+# Übernommen aus dem APIImageGenerator; anders sind nur Einstiegsdatei, Icon,
+# keine .ui-Datei, keine C2PA-DLL und keine nachgeladenen Module.
+# Aufruf: python AUTOBUILD.py [--allow-no-overlay]
 
+import argparse
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
 import os
 import shutil
-import subprocess
-import tempfile
 import time
-from datetime import datetime
 from pathlib import Path
 
-from core.build_info import APP_NAME
+from core.build_info import APP_NAME, BuildInfo
 from core.paths import CONFIG_FILE_NAME
-from ui.splash import BUNDLED_VIDEO_DIR, SPLASH_TRACKING_NAME, SPLASH_VIDEO_DIR, SPLASH_VIDEO_NAME
+from ui.splash import (
+    BUNDLED_VIDEO_DIR,
+    SPLASH_PROJECT_NAME,
+    SPLASH_TRACKING_NAME,
+    SPLASH_VIDEO_DIR,
+    SPLASH_VIDEO_NAME,
+    splash_text,
+)
 
 # =========================
 # CONFIG
@@ -29,12 +42,6 @@ ASSET_PATHS = {
     "assets": "assets",
 }
 
-# Splash-Video mit Tracking-Datei aus dem SplashScreenPython-Projekt
-SPLASH_FILES = [
-    SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME,
-    SPLASH_VIDEO_DIR / SPLASH_TRACKING_NAME,
-]
-
 # qt_controls_pyrs lädt manche Module erst beim ersten Zugriff (über importlib,
 # siehe _LAZY in dessen __init__.py). PyInstaller sieht solche Importe nicht.
 # Dieses Programm benutzt keins davon (ImgBB, imgdb, ReferenceThumb); kommt
@@ -45,6 +52,10 @@ VERSION_FILE = "build_version.py"
 
 OUTPUT_DIR = "output"
 BUILD_DIR = "pyinstaller_build"
+
+
+class BuildAborted(Exception):
+    """Der Build bricht mit dieser Meldung ab, bevor etwas geschrieben wird."""
 
 
 # =========================
@@ -59,7 +70,6 @@ def get_git_version():
     except Exception:
         return "0.0.0-0-unknown"
 
-
 def get_git_commit():
     try:
         return subprocess.check_output(
@@ -67,7 +77,6 @@ def get_git_commit():
         ).decode().strip()
     except Exception:
         return "unknown"
-
 
 def get_git_commit_url():
     try:
@@ -90,7 +99,6 @@ def get_git_commit_url():
 
     except Exception:
         return "unknown-commit-url"
-
 
 def get_build_time():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -129,7 +137,6 @@ def clean():
         if file.endswith(".spec"):
             os.remove(file)
             print(f"🧹 removed {file}")
-
 
 def get_start_menu_programs_dir():
     """Liefert den "Start Menu\\Programs"-Ordner des aktuellen Benutzers
@@ -238,10 +245,77 @@ def create_shortcut(app_name, target_exe, working_dir):
 
 
 # =========================
+# SPLASH: VIDEO, PROJEKT, OVERLAY
+# =========================
+
+def splash_files():
+    """Video und Splash-Projekt aus dem SplashScreenPython-Projekt; ohne Projekt die ältere Tracking-Datei."""
+    project = SPLASH_VIDEO_DIR / SPLASH_PROJECT_NAME
+    extra = project if project.exists() else SPLASH_VIDEO_DIR / SPLASH_TRACKING_NAME
+    return [SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME, extra]
+
+
+def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=None, project=None):
+    """Rechnet den Text des Splash ins Video, mit genau den Werten, die die EXE zeigt.
+
+    Schreibt <video>.overlay.webp und <video>.overlay.json nach out_dir und gibt
+    beide Pfade zurück; die EXE bekommt sie neben das Video. Fehlt etwas (Projekt,
+    Text-/Look-Einstellungen, qt_splash.bake) oder passt etwas nicht, bricht der
+    Build ab (BuildAborted). Mit allow_no_overlay geht es ohne Overlay weiter;
+    dann zeichnet der Splash den Text wie beim Start aus dem Quellcode selbst.
+    """
+    video = Path(video or SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME)
+    project = Path(project or SPLASH_VIDEO_DIR / SPLASH_PROJECT_NAME)
+
+    def give_up(reason):
+        if not allow_no_overlay:
+            raise BuildAborted(reason)
+        print(f"⚠ {reason}")
+        print("⚠ --allow-no-overlay: Build ohne Overlay, der Splash zeichnet den Text zur Laufzeit")
+        return []
+
+    try:
+        from qt_splash import SplashConfig
+        from qt_splash.bake import TextContent
+        from qt_splash.bake.overlay import bake_overlay
+    except ImportError as exc:
+        return give_up(f"Splash-Overlay: qt_splash.bake fehlt ({exc}) - pip install -r requirements-dev.txt")
+    if not project.exists():
+        return give_up(f"Splash-Overlay: Projekt fehlt: {project} - im Splash Studio anlegen "
+                       "(SplashScreenPython: python tools/splash_studio.py)")
+
+    text = splash_text(build_info)
+    content = TextContent(
+        text.program_name, text.version, text.lines,
+        text.link.text if text.link is not None else None,
+        SplashConfig().version_format,          # wie in ui/splash.py: build_splash_config ändert es nicht
+    )
+    parts = [text.program_name, text.version, *text.lines, content.link_text]
+    print("🖋 Splash-Overlay: " + " · ".join(part for part in parts if part))
+    stage = [""]
+
+    def progress(name, done, total):
+        if name != stage[0]:
+            stage[0] = name
+            print(f"   {name} …", flush=True)
+
+    try:
+        result = bake_overlay(project, content, Path(out_dir), media=video, progress=progress)
+    except Exception as exc:  # BakeError (Text passt nicht, Medium fehlt …) und alles andere
+        return give_up(f"Splash-Overlay nicht gerechnet: {type(exc).__name__}: {exc}")
+
+    size_mb = result.overlay.stat().st_size / 1e6
+    print(f"✅ Splash-Overlay: {result.frames} Frames, {result.box[0]}x{result.box[1]} px, "
+          f"{size_mb:.1f} MB, in {result.seconds:.1f} s")
+    return [result.overlay, result.metadata]
+
+
+# =========================
 # PYINSTALLER BUILD
 # =========================
 
-def build_pyinstaller(exe_name):
+def build_pyinstaller(exe_name, splash_overlay=()):
+    """splash_overlay: die Dateien von bake_splash_overlay; sie kommen neben das Video."""
 
     cmd = [
         "pyinstaller",
@@ -266,7 +340,7 @@ def build_pyinstaller(exe_name):
         if os.path.exists(source):
             cmd.append(f"--add-data={source}{os.pathsep}{target}")
 
-    for splash_file in SPLASH_FILES:
+    for splash_file in [*splash_files(), *map(Path, splash_overlay)]:
         if splash_file.exists():
             cmd.append(f"--add-data={splash_file}{os.pathsep}{BUNDLED_VIDEO_DIR}")
         else:
@@ -317,7 +391,18 @@ def copy_config(output_dir):
 # MAIN
 # =========================
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=f"Baut die EXE von {APP_NAME} mit PyInstaller.")
+    parser.add_argument(
+        "--allow-no-overlay", action="store_true",
+        help="Auch bauen, wenn der Splash-Text nicht ins Video gerechnet werden kann "
+             "(der Splash zeichnet ihn dann zur Laufzeit)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
     # Alle Pfade oben, git und PyInstaller arbeiten relativ zum Projektordner. Der Bau darf
     # deshalb nicht davon abhaengen, aus welchem Ordner er gestartet wird.
     os.chdir(Path(__file__).resolve().parent)
@@ -333,13 +418,25 @@ def main():
     print(f"🔗 Commit: {commit}")
     print(f"🌐 Commit URL: {commit_url}")
 
-    write_version_file(version, build_time, commit, commit_url)
-
     safe_app = APP_NAME.replace(" ", "")
     safe_version = version.replace("+", "_").replace(" ", "_")
     exe_name = f"{safe_app}_{safe_version}"
 
-    build_pyinstaller(exe_name)
+    # Das Overlay nur für diesen Build; PyInstaller kopiert es in die EXE
+    with tempfile.TemporaryDirectory(prefix="splash_overlay_") as overlay_dir:
+        try:
+            build_info = BuildInfo(APP_NAME, version, build_time, commit, commit_url)
+            splash_overlay = bake_splash_overlay(
+                build_info, Path(overlay_dir), allow_no_overlay=args.allow_no_overlay
+            )
+        except BuildAborted as exc:
+            print(f"\n❌ Build abgebrochen: {exc}")
+            print("   Ohne gerechneten Splash-Text bauen: python AUTOBUILD.py --allow-no-overlay")
+            return 1
+
+        write_version_file(version, build_time, commit, commit_url)
+        build_pyinstaller(exe_name, splash_overlay)
+
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     copy_config(OUTPUT_DIR)
 
@@ -350,7 +447,8 @@ def main():
     clean()
 
     print("\n✅ DONE")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

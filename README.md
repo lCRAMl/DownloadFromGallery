@@ -59,10 +59,23 @@ pip install -e ..\QtControlsPyRS          # qt_controls_pyrs: Bedienelemente
 pip install -e ..\SplashScreenPython      # qt_splash: Splash-Screen
 ```
 
-Das Splash-Video `SplashScreenPython\assets\splashvid\splash_ChloeGraceMoretz_90percent.webp`
-(mit Tracking-Datei daneben) wird über den Installationsort von `qt_splash`
-gefunden, braucht also die editierbare Installation. Welches Video, steht in
-`ui/splash.py`.
+Das Splash-Video `SplashScreenPython\assets\splashvid\splash_ChristinaRicci.webp`
+und das Splash-Projekt daneben (`splash_ChristinaRicci.splash.json`) werden
+über den Installationsort von `qt_splash` gefunden, brauchen also die
+editierbare Installation. Welches Video, steht in `ui/splash.py` (übernommen
+aus dem APIImageGenerator; beide Programme benutzen dasselbe Video und
+Projekt).
+
+Das Projekt beschreibt die Fläche im Video (das Schild des Pokals) und wie der
+Text darauf aussieht (Schrift, Gravur, Licht). Bearbeitet wird es im Splash
+Studio von SplashScreenPython:
+
+```
+python ..\SplashScreenPython\tools\splash_studio.py ..\SplashScreenPython\assets\splashvid\splash_ChristinaRicci.webp
+```
+
+Beim Start aus dem Quellcode zeichnet der Splash den Text zur Laufzeit; er
+folgt der Fläche. In der EXE ist er beim Build ins Video gerechnet (siehe Build).
 
 ## Starten
 
@@ -185,7 +198,7 @@ Projektordner nach `output/`. Sie ist nicht im Repository.
 |              | `download_delay_s`, `rate_limit_s`                              | Pause je Slot nach einem Bild; Rate-Limiter (0 = aus) |
 |              | `verify_ssl`                                                    | SSL-Zertifikate prüfen                               |
 | `[Proxy]`    | `proxy_url`, `flaresolverr_url`, `flaresolverr_hybrid`          | HTTP-/SOCKS-Proxy, FlareSolverr-API, Hybrid-Modus    |
-| `[Splash]`   | `font_family`, `font_size_pt`, `text_color`, `outline_color`    | Schrift im Splash; leere Schriftart = Systemschrift  |
+| `[Splash]`   | `font_family`, `font_size_pt`, `text_color`, `outline_color`    | Schrift im Splash beim Start aus dem Quellcode (Standard Aptos, 18 pt); leer = Systemschrift |
 
 Der Rate-Limiter gilt für alle Anfragen zusammen: Mit 1 s kommt höchstens eine
 Anfrage pro Sekunde, egal wie viele Slots laufen. Er wird bei Fehlern langsamer
@@ -210,3 +223,27 @@ Erzeugt `output/GalleryDownloader_<git-version>.exe`, kopiert die `config.ini`
 aus dem Projektordner daneben und legt eine Startmenü-Verknüpfung an. Die
 Version kommt aus `git describe --tags`. Das Splash-Video wird aus dem
 SplashScreenPython-Projekt in die EXE gepackt.
+
+**Splash-Text im Video:** Vor PyInstaller rechnet `AUTOBUILD.py` den Text des
+Splash (Name, Version, Build-Zeit, Commit, genau wie ihn die EXE zeigt) mit
+dem Splash-Projekt auf das Schild im Video (`qt_splash.bake`, ca. 15–20 s)
+und packt das Ergebnis als Overlay neben das Video in die EXE. Das Video
+selbst bleibt unverändert.
+
+Geht das nicht (Projekt fehlt, keine Text-/Look-Einstellungen darin, Text
+passt nicht, `qt_splash.bake` nicht installiert), **bricht der Build ab**,
+bevor etwas geschrieben wird. Ausprobieren ohne Build: im Splash Studio,
+Tab „Splash“, „Testlauf wie AUTOBUILD“ (F6). Bewusst ohne gerechneten Text
+bauen:
+
+```
+python AUTOBUILD.py --allow-no-overlay
+```
+
+Dann zeichnet der Splash in der EXE den Text zur Laufzeit, wie beim Start aus
+dem Quellcode.
+
+`AUTOBUILD.py` und `ui/splash.py` sind aus dem APIImageGenerator übernommen.
+Ändert sich dort etwas, wird es hier von Hand nachgezogen; anders sind nur
+Einstiegsdatei, Icon, keine `.ui`-Datei, keine C2PA-DLL und keine
+nachgeladenen Module.
