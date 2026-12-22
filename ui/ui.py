@@ -152,7 +152,7 @@ class MainWindow(QWidget):
 
         self.tabs = Tabs()
         self.tabs.addTab(self._build_download_tab(), "⬇  Download")
-        self.tabs.addTab(self._build_proxy_tab(), "🔀  Proxy")
+        self.tabs.addTab(self._build_proxy_tab(), "🔀  Proxy / Login")
         # Nur so hoch wie nötig; den Rest der Höhe bekommt das Log
         self.tabs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         lv.addWidget(self.tabs)
@@ -324,14 +324,16 @@ class MainWindow(QWidget):
     def _build_proxy_tab(self) -> QWidget:
         # Kompakt gehalten: Die Reiter sind so hoch wie die höchste Seite, und
         # jeder Pixel mehr hier stünde im Reiter Download als leerer Platz.
+        # Deshalb stehen die Beschriftungen links neben den Feldern.
         tab = QWidget()
-        lay = QVBoxLayout(tab)
-        lay.setContentsMargins(4, 10, 4, 4)
-        lay.setSpacing(4)
+        grid = QGridLayout(tab)
+        grid.setContentsMargins(4, 10, 4, 4)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
 
-        lay.addWidget(_label("HTTP-Proxy  (leer = kein Proxy)"))
         self.proxy_input = Field()
-        self.proxy_input.setPlaceholderText("http://benutzer:passwort@host:port  oder  http://host:port")
+        self.proxy_input.setPlaceholderText("leer = kein Proxy")
         self.proxy_input.setToolTip(
             "Alle ausgehenden Verbindungen werden über diesen Proxy geleitet.\n"
             "Unterstützte Formate:\n"
@@ -341,12 +343,11 @@ class MainWindow(QWidget):
             "Leer lassen für direkte Verbindung.\n"
             "'SSL verifizieren' abschalten, wenn der Proxy das Zertifikat ersetzt (mitmproxy)."
         )
-        lay.addLayout(self._field_with_presets(self.proxy_input, PROXY_PRESETS))
+        grid.addWidget(_label("HTTP-Proxy"), 0, 0)
+        grid.addLayout(self._field_with_presets(self.proxy_input, PROXY_PRESETS), 0, 1)
 
-        lay.addSpacing(4)
-        lay.addWidget(_label("FlareSolverr API  (leer = nicht verwenden)"))
         self.flaresolverr_input = Field()
-        self.flaresolverr_input.setPlaceholderText("http://localhost:8191/v1")
+        self.flaresolverr_input.setPlaceholderText("leer = ohne FlareSolverr")
         self.flaresolverr_input.setToolTip(
             "FlareSolverr ist KEIN Proxy sondern eine API, die Bot-Schutz-Seiten\n"
             "(Cloudflare, RynGuard) in einer echten Browser-Sitzung löst.\n\n"
@@ -354,12 +355,14 @@ class MainWindow(QWidget):
             "  docker run -d --name flaresolverr -p 8191:8191 ghcr.io/flaresolverr/flaresolverr:latest\n\n"
             "Standard-Endpoint:\n"
             "  http://localhost:8191/v1\n\n"
-            "Langsam (~2–30 s pro Seite). Bei RynGuard wartet FlareSolverr beim\n"
-            "ersten Aufruf einige Sekunden, bis die Browser-Prüfung durch ist;\n"
-            "danach kommen die Seiten derselben Sitzung ohne Wartezeit.\n"
+            "Langsam (~2–30 s pro Seite). Bei RynGuard und bei Cloudflare auf\n"
+            "Deutsch wartet FlareSolverr beim ersten Aufruf einige Sekunden, bis\n"
+            "die Browser-Prüfung durch ist; danach kommen die Seiten derselben\n"
+            "Sitzung ohne Wartezeit.\n"
             "Bild-Downloads laufen immer direkt (mit den Cookies aus FlareSolverr)."
         )
-        lay.addLayout(self._field_with_presets(self.flaresolverr_input, FLARESOLVERR_PRESETS))
+        grid.addWidget(_label("FlareSolverr"), 1, 0)
+        grid.addLayout(self._field_with_presets(self.flaresolverr_input, FLARESOLVERR_PRESETS), 1, 1)
 
         self.fs_hybrid_check = OptionCheckBox(
             "Hybrid-Modus  (schnell, aber kann bei aggressivem Schutz fehlschlagen)"
@@ -373,9 +376,33 @@ class MainWindow(QWidget):
             "  Standard-Cloudflare hat. Bei aggressivem Schutz\n"
             "  (TLS-Fingerprint, leere 200-Antworten) → 0 Alben gefunden."
         )
-        lay.addSpacing(6)
-        lay.addWidget(self.fs_hybrid_check)
-        lay.addStretch()
+        grid.addWidget(self.fs_hybrid_check, 2, 1)
+
+        # ---- Anmeldung an der Gallery ----
+        # Beide Felder starten leer und werden nicht gespeichert. Benutzt nur,
+        # wenn eine Seite die Anmeldung verlangt (core/login.py).
+        login_tip = (
+            "Anmeldung an der Gallery (Coppermine).\n"
+            "Wird nur benutzt, wenn eine Seite sie verlangt – geht es ohne,\n"
+            "meldet sich das Programm nicht an. Leer = ohne Anmeldung.\n"
+            "Sind die Zugangsdaten falsch, bricht der Lauf ab.\n"
+            "Benutzername und Passwort werden nicht gespeichert."
+        )
+        self.login_user_input = Field()
+        self.login_user_input.setPlaceholderText("Benutzername (leer = ohne Anmeldung)")
+        self.login_user_input.setToolTip(login_tip)
+        self.login_password_input = Field()
+        self.login_password_input.setPlaceholderText("Passwort")
+        self.login_password_input.setEchoMode(Field.EchoMode.Password)
+        self.login_password_input.setToolTip(login_tip)
+        login_row = QHBoxLayout()
+        login_row.setSpacing(8)
+        login_row.addWidget(self.login_user_input, 1)
+        login_row.addWidget(self.login_password_input, 1)
+        grid.addWidget(_label("Gallery-Login"), 3, 0)
+        grid.addLayout(login_row, 3, 1)
+
+        grid.setRowStretch(4, 1)
         return tab
 
     @staticmethod
@@ -441,6 +468,8 @@ class MainWindow(QWidget):
             proxy_url=self.proxy_input.text().strip(),
             flaresolverr_url=self.flaresolverr_input.text().strip(),
             flaresolverr_hybrid=self.fs_hybrid_check.isChecked(),
+            login_user=self.login_user_input.text().strip(),
+            login_password=self.login_password_input.text(),
         )
 
     def _pick_folder(self) -> None:

@@ -44,6 +44,10 @@ class FakeGallery:
     # Bilder nur mit dem Cookie, das der nachgebaute FlareSolverr (POST /v1)
     # ausgibt – wie Cloudflare mit cf_clearance
     images_need_cookie: bool = False
+    # Anmeldung: login_users = {benutzer: passwort}. login_required: ohne
+    # Anmeldung leitet jede PHP-Seite auf login.php um (Gallery nur für Mitglieder).
+    login_users: dict[str, str] = field(default_factory=dict)
+    login_required: bool = False
     requests: Counter = field(default_factory=Counter)
     base_url: str = ""
 
@@ -76,9 +80,44 @@ def _handler_for(site: FakeGallery):
         def do_HEAD(self):
             self.do_GET(head=True)
 
+        def _logged_in(self) -> bool:
+            return "cpg_member=1" in (self.headers.get("Cookie") or "")
+
+        def _login_form(self, error: str = "") -> bytes:
+            return (
+                f"<p>{error}</p>"
+                '<form action="login.php?referer=index.php" method="post" name="loginbox">'
+                '<input type="text" name="username"><input type="password" name="password">'
+                '<input name="remember_me" type="checkbox" value="1">'
+                '<input type="hidden" name="form_token" value="tok123">'
+                '<input name="submitted" type="submit" value="Anmeldung (Login)"></form>'
+            ).encode()
+
         def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if urlparse(self.path).path.endswith("/login.php"):
+                return self._post_login(body)
+            self._post_flaresolverr(body)
+
+        def _post_login(self, body: bytes) -> None:
+            form = {k: v[0] for k, v in parse_qs(body.decode()).items()}
+            site.requests["POST login.php"] += 1
+            site.last_login_form = form
+            ok = (site.login_users.get(form.get("username")) == form.get("password")
+                  and form.get("form_token") == "tok123")
+            if not ok:
+                return self._send(200, self._login_form("*** Anmeldung nicht möglich. Versuche es nochmal ***"))
+            page = b'Willkommen! <a href="logout.php">Abmelden</a>'
+            self.send_response(200)
+            self.send_header("Set-Cookie", "cpg_member=1; Path=/")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+        def _post_flaresolverr(self, body: bytes) -> None:
             """Nachgebauter FlareSolverr: holt die Seite und gibt ein Cookie aus."""
-            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            payload = json.loads(body)
             site.requests["POST " + payload["cmd"]] += 1
             answer: dict = {"status": "ok", "session": "s1"}
             if payload["cmd"] == "request.get":
@@ -96,6 +135,15 @@ def _handler_for(site: FakeGallery):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             site.requests[self.path] += 1
             path = url.path
+
+            if path == "/gallery/login.php":
+                return self._send(200, self._login_form())
+            if site.login_required and path.endswith(".php") and not self._logged_in():
+                self.send_response(302)
+                self.send_header("Location", f"/gallery/login.php?referer={path.rsplit('/', 1)[1]}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
 
             if path == "/gallery/index.php" and "cat" not in q:
                 return self._send(200, b'<span class="catlink"><a href="index.php?cat=1">Cat One</a></span>')

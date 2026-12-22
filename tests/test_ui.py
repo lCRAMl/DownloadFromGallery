@@ -420,3 +420,20 @@ def test_long_album_path_does_not_widen_the_window(window):
     assert label.text() == f"Album 2/430: Appearances / 2026 / {long_name}"   # voller Text bleibt abrufbar
     assert "…" in label.shown_text() and label.shown_text().startswith("Album 2/430: Appearances")
     assert long_name.strip() in label.toolTip()
+
+
+def test_login_fields_start_empty_and_are_never_saved(window, tmp_path):
+    from PyQt6.QtWidgets import QLineEdit
+
+    assert window.login_user_input.text() == "" and window.login_password_input.text() == ""
+    assert window.login_password_input.echoMode() == QLineEdit.EchoMode.Password
+
+    window.login_user_input.setText("rudi")
+    window.login_password_input.setText("geheim")
+    settings = window.job_settings()
+    assert (settings.login_user, settings.login_password) == ("rudi", "geheim")
+    assert "geheim" not in repr(settings)                       # Passwort nicht in Log/Repr
+
+    window._save_config()
+    text = (tmp_path / "config.ini").read_text(encoding="utf-8")
+    assert "rudi" not in text and "geheim" not in text

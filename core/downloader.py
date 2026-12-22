@@ -37,6 +37,7 @@ from core.files import (
 from core.models import (
     SLOT_FAILED, SLOT_OK, SLOT_RETRY, SLOT_SKIPPED, AlbumProgress, Reporter,
 )
+from core.login import LoginFailed
 from core.net import RETRY_STATUS_CODES, RateLimiter, make_image_headers, short_url
 from core.resolver import Resolve, resolve_display_page
 
@@ -235,7 +236,7 @@ async def _resolve_one(
     while True:
         try:
             result = await resolve_display_page(display_url, ctx.client, ctx.headers, ctx.rate_limiter)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, LoginFailed):
             raise
         except Exception as e:   # Programmfehler im Parser – wie ein Netzfehler behandeln
             result = None

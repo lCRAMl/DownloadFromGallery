@@ -23,6 +23,7 @@ core/                    Programmlogik, ohne Qt
   downloader.py          Album herunterladen: Auflösen und Laden gleichzeitig, Slots, Wiederholungen
   net.py                 Browser-Header, Rate-Limiter, fetch_text()
   protection.py          Cloudflare/RynGuard erkennen, FlareSolverr, HybridClient
+  login.py               Anmeldung an der Gallery, nur wenn eine Seite sie verlangt
   parsing.py             Reine HTML-Auswertung (Seitenzahl, Links, Vollbild?)
   files.py               Ordner-/Dateinamen, Windows-Pfadlimit, Bildprüfung, .complete
 
@@ -121,6 +122,24 @@ Im Fenster rollt das Log immer mit; wer hochscrollt, um nachzulesen, hält es
 an – es läuft weiter, sobald man wieder unten ist oder 15 s nicht gescrollt hat.
 Die Gallery-Struktur zeigt immer, wo gerade gearbeitet wird: beim Crawlen die
 Kategorie und das zuletzt gefundene Album, beim Herunterladen das aktive Album.
+
+## Anmeldung an der Gallery
+
+Im Reiter **Proxy / Login** stehen *Benutzername* und *Passwort*. Beide sind
+beim Start leer und werden nicht gespeichert, auch nicht in der `config.ini`.
+
+Angemeldet wird **nur, wenn eine Seite es verlangt**: Coppermine leitet auf
+`login.php` um (Gallery nur für Mitglieder), oder eine Seite zeigt das
+Anmeldeformular zusammen mit „keine Berechtigung“ bzw. HTTP 401/403. Dann
+liest das Programm das Formular (samt versteckter Felder), schickt die
+Zugangsdaten über denselben Weg wie die Seiten – im Vollmodus durch
+FlareSolverrs Browser – und lädt die Seite neu.
+
+- Felder leer: einmal ein Hinweis im Log, sonst alles wie ohne Anmeldung.
+- Zugangsdaten falsch: Der Lauf bricht mit einer Meldung ab.
+- Geht es ohne Anmeldung, meldet sich das Programm nicht an. Alben, die
+  eine Gallery Gästen gar nicht erst anzeigt (statt den Zugriff zu
+  verweigern), bemerkt es deshalb nicht.
 
 ## Bot-Schutz und FlareSolverr
 

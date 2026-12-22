@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from core.login import LoginFailed
 from core.protection import detect_protection, protection_hint
 
 if TYPE_CHECKING:
@@ -372,6 +373,8 @@ async def fetch_text(
             else:
                 reporter.error(f"[fetch] Timeout nach {retries} Versuchen: {url}")
                 return None
+        except LoginFailed:
+            raise                    # bricht den Lauf ab (core/runner.py)
         except Exception as e:
             err_msg = str(e) or type(e).__name__
             if attempt < retries:

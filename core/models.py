@@ -39,6 +39,10 @@ class JobSettings:
     proxy_url: str = ""
     flaresolverr_url: str = ""
     flaresolverr_hybrid: bool = False
+    # Anmeldung an der Gallery – nur benutzt, wenn eine Seite sie verlangt.
+    # Kommt aus dem Fenster und wird nirgends gespeichert.
+    login_user: str = ""
+    login_password: str = field(default="", repr=False)
 
     @property
     def is_full_gallery(self) -> bool:

@@ -29,6 +29,7 @@ import asyncio
 import re
 import time
 from typing import TYPE_CHECKING
+from urllib.parse import urlencode
 
 import httpx
 
@@ -313,8 +314,16 @@ class FlareSolverrClient:
         self._info(f"   ✗ {kind}-Prüfung auch nach Wartezeit nicht bestanden")
         return response
 
-    async def _request(self, url: str, wait_s: int = 0) -> FlareSolverrResponse:
+    async def post(self, url: str, data: dict[str, str], **_kwargs) -> FlareSolverrResponse:
+        """Schickt ein Formular über FlareSolverrs Browser (etwa die Anmeldung),
+        damit dessen Sitzung danach angemeldet ist."""
+        return await self._request(url, post_data=urlencode(data))
+
+    async def _request(self, url: str, wait_s: int = 0, post_data: str | None = None) -> FlareSolverrResponse:
         payload: dict = {"cmd": "request.get", "url": url, "maxTimeout": self.max_timeout}
+        if post_data is not None:
+            payload["cmd"] = "request.post"
+            payload["postData"] = post_data
         if wait_s:
             payload["waitInSeconds"] = wait_s
         if self.session_id:
@@ -431,6 +440,23 @@ class HybridClient:
         async with self._fs_lock:
             fs_response = await self._refresh_via_flaresolverr(url)
         return fs_response if fs_response is not None else r
+
+    async def post(self, url: str, data: dict[str, str], **kwargs):
+        """Formular abschicken (Anmeldung). Im Vollmodus über FlareSolverr, sonst
+        direkt – mit FlareSolverr als Rückfall, wenn ein Bot-Schutz antwortet."""
+        if self.force_via_fs:
+            response = await self.fs.post(url, data)
+            self._take_over_session()
+            return response
+        kwargs.setdefault("follow_redirects", True)
+        kwargs.setdefault("headers", self.headers)
+        r = await self.direct.post(url, data=data, **kwargs)
+        if detect_protection(r.status_code, r.text, dict(r.headers), str(r.url)) is None:
+            return r
+        async with self._fs_lock:
+            response = await self.fs.post(url, data)
+            self._take_over_session()
+        return response
 
     async def head(self, url: str, **kwargs):
         """HEAD bleibt direkt – FlareSolverr unterstützt kein HEAD."""

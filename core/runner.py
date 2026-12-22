@@ -26,11 +26,17 @@ import httpx
 from core.crawler import crawl_full_gallery
 from core.downloader import DownloadContext, download_album
 from core.files import album_status, long_path, mark_album_complete
+from core.login import LoginClient, LoginFailed
 from core.models import AlbumInfo, JobSettings, Reporter
 from core.net import BROTLI_AVAILABLE, HTTP2_AVAILABLE, RateLimiter, get_profile, make_headers
 from core.protection import FlareSolverrClient, HybridClient
 
 T = TypeVar("T")
+
+
+def login_failed(reporter: Reporter, exc: LoginFailed) -> None:
+    """Die Anmeldung ist gescheitert: Lauf abbrechen, mit Grund."""
+    reporter.abort(f"🔒 Anmeldung fehlgeschlagen: {exc} Der Lauf wurde abgebrochen.")
 
 
 async def run_cancellable(
@@ -121,6 +127,8 @@ async def open_session(
                 direct_client, fs_client, reporter, headers,
                 force_via_fs=not settings.flaresolverr_hybrid,
             )
+        # Anmeldung an der Gallery, sobald eine Seite sie verlangt (core/login.py)
+        client = LoginClient(client, settings.login_user, settings.login_password, reporter, headers)
         try:
             yield DownloadContext(
                 client=client,
@@ -170,11 +178,15 @@ async def load_structure(
             return [album]
 
         reporter.info("Gallery-Modus erkannt (index.php) – lade Struktur …")
-        async with open_session(settings, reporter, abort) as ctx:
-            albums = await crawl_full_gallery(
-                settings.url, settings.dest, ctx.client, ctx.headers, reporter,
-                rate_limiter=ctx.rate_limiter,
-            )
+        try:
+            async with open_session(settings, reporter, abort) as ctx:
+                albums = await crawl_full_gallery(
+                    settings.url, settings.dest, ctx.client, ctx.headers, reporter,
+                    rate_limiter=ctx.rate_limiter,
+                )
+        except LoginFailed as exc:
+            login_failed(reporter, exc)
+            return []
         done = sum(1 for a in albums if a.status == "skip")
         reporter.info(
             f"✅ Struktur geladen: {len(albums)} Alben ({len(albums) - done} neu oder unvollständig, "
@@ -202,6 +214,15 @@ async def download_albums(
 
     async def job() -> None:
         reporter.info(f"⬇ Download: {len(albums)} Album" + ("" if len(albums) == 1 else "s"))
+        try:
+            await download_all()
+        except LoginFailed as exc:
+            login_failed(reporter, exc)
+            return
+        if not abort.is_set():
+            reporter.info("✅ Fertig.")
+
+    async def download_all() -> None:
         async with open_session(settings, reporter, abort) as ctx:
             for number, album in enumerate(albums, 1):
                 if abort.is_set():
@@ -226,8 +247,5 @@ async def download_albums(
                 else:
                     reporter.error(f"⚠ Unvollständig: {album.name}")
                 reporter.album_finished(album, ok)
-
-        if not abort.is_set():
-            reporter.info("✅ Fertig.")
 
     await run_cancellable(job, reporter, abort)

@@ -14,6 +14,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from core.login import LoginFailed
 from core.protection import FlareSolverrError, detect_protection
 from core.net import RETRY_STATUS_CODES, RateLimiter, has_db_error
 from core.parsing import VARIANT_PREFIXES, is_placeholder, looks_like_full_image, make_soup
@@ -49,6 +50,8 @@ async def check_img_candidate(src: str, client, headers: dict, base_url: str = "
             if int(r.headers.get("content-length", 0) or 0) < 512:
                 return None
             return full_url
+    except LoginFailed:
+        raise
     except Exception:
         pass
     return None
@@ -59,6 +62,8 @@ async def _get_img_from_candidate_page(page_url: str, client, headers: dict) -> 
     try:
         r = await client.get(page_url, headers=headers, timeout=30)
         r.raise_for_status()
+    except LoginFailed:
+        raise
     except Exception:
         return None
     soup = await asyncio.to_thread(make_soup, r.text)
@@ -102,6 +107,8 @@ async def resolve_display_page(
         if rate_limiter:
             await rate_limiter.failure()
         return ResolveResult(Resolve.TRANSIENT, reason=str(e).strip() or type(e).__name__)
+    except LoginFailed:
+        raise
     except Exception as e:
         return ResolveResult(Resolve.TRANSIENT, reason=str(e).strip() or type(e).__name__)
 
