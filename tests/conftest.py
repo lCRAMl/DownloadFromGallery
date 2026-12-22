@@ -48,6 +48,9 @@ class FakeGallery:
     # Anmeldung leitet jede PHP-Seite auf login.php um (Gallery nur für Mitglieder).
     login_users: dict[str, str] = field(default_factory=dict)
     login_required: bool = False
+    # Theme wie morena-baccarin.org: <input type="submit"> auskommentiert,
+    # abgeschickt wird mit <button name="submitted" value="OK">
+    login_button_theme: bool = False
     requests: Counter = field(default_factory=Counter)
     base_url: str = ""
 
@@ -84,13 +87,18 @@ def _handler_for(site: FakeGallery):
             return "cpg_member=1" in (self.headers.get("Cookie") or "")
 
         def _login_form(self, error: str = "") -> bytes:
+            if site.login_button_theme:
+                submit = ('<!--<input name="submitted" type="submit" class="button" value="Login" />-->'
+                          '<button type="submit" class="button" name="submitted" value="OK">OK</button>')
+            else:
+                submit = '<input name="submitted" type="submit" value="Anmeldung (Login)">'
             return (
                 f"<p>{error}</p>"
                 '<form action="login.php?referer=index.php" method="post" name="loginbox">'
                 '<input type="text" name="username"><input type="password" name="password">'
                 '<input name="remember_me" type="checkbox" value="1">'
                 '<input type="hidden" name="form_token" value="tok123">'
-                '<input name="submitted" type="submit" value="Anmeldung (Login)"></form>'
+                f"{submit}</form>"
             ).encode()
 
         def do_POST(self):
@@ -103,6 +111,9 @@ def _handler_for(site: FakeGallery):
             form = {k: v[0] for k, v in parse_qs(body.decode()).items()}
             site.requests["POST login.php"] += 1
             site.last_login_form = form
+            if "submitted" not in form:
+                # Wie Coppermine: ohne den Knopf ist nichts abgeschickt – Formular noch einmal
+                return self._send(200, self._login_form())
             ok = (site.login_users.get(form.get("username")) == form.get("password")
                   and form.get("form_token") == "tok123")
             if not ok:

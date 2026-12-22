@@ -42,6 +42,36 @@ def test_sidebar_login_box_alone_does_not_need_login():
     assert not needs_login(200, "<p>keine Berechtigung</p>", "https://x/g/index.php", "https://x/g/index.php")
 
 
+def test_submit_button_instead_of_input_is_sent():
+    """morena-baccarin.org: <input type=submit> auskommentiert, abgeschickt wird per <button>.
+    Ohne "submitted" wertet Coppermine die Anmeldung nicht aus."""
+    page = (
+        '<form action="login.php?referer=" method="post" name="loginbox">'
+        '<input type="text" name="username"><input type="password" name="password">'
+        '<input name="remember_me" type="checkbox" value="1">'
+        '<!--<input name="submitted" type="submit" class="button" value="Login" />-->'
+        '<button type="submit" class="button" name="submitted" value="OK">OK</button>'
+        '<button type="submit" name="cancel" value="1">Abbrechen</button></form>'
+    )
+    form = parse_login_form(page, "https://x/g/login.php")
+    assert form.fields == {"remember_me": "1", "submitted": "OK"}      # nur der erste Knopf, wie ein Browser
+
+
+def test_form_fields_like_a_browser():
+    page = (
+        '<form action="login.php" method="post">'
+        '<input type="text" name="user"><input type="password" name="pw">'
+        '<input type="checkbox" name="keep">'
+        '<input type="radio" name="lang" value="de" checked><input type="radio" name="lang" value="en">'
+        '<select name="theme"><option value="a">A</option><option value="b" selected>B</option></select>'
+        '<input type="hidden" name="disabled_one" value="x" disabled>'
+        '<input type="reset" name="r" value="weg"><input type="submit" name="go" value="Los"></form>'
+    )
+    form = parse_login_form(page, "https://x/")
+    assert (form.user_field, form.password_field) == ("user", "pw")
+    assert form.fields == {"keep": "on", "lang": "de", "theme": "b", "go": "Los"}
+
+
 def test_login_form_is_read_with_hidden_fields():
     form = parse_login_form(LOGIN_PAGE, "https://x/g/login.php")
     assert form.action == "https://x/g/login.php?referer=index.php"
@@ -72,6 +102,17 @@ def test_members_only_gallery_loads_after_login(gallery, reporter, tmp_path):
 
     asyncio.run(download_albums(settings, albums, reporter, asyncio.Event()))
     assert len(list((tmp_path / "Cat One" / "Album One").glob("*.jpg"))) == 6
+
+
+def test_login_with_button_theme(gallery, reporter, tmp_path):
+    gallery.login_required = True
+    gallery.login_button_theme = True
+    gallery.login_users = {"mitglied": "geheim123"}
+
+    _settings, albums = _load(gallery, tmp_path, reporter, login_user="mitglied", login_password="geheim123")
+
+    assert [a.name for a in albums] == ["Album One"]
+    assert gallery.last_login_form["submitted"] == "OK"
 
 
 def test_wrong_password_aborts_the_run(gallery, reporter, tmp_path):

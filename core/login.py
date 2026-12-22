@@ -95,7 +95,14 @@ class LoginForm:
 
 def parse_login_form(html: str, page_url: str) -> LoginForm | None:
     """Liest das Anmeldeformular aus: Ziel, versteckte Felder (etwa ein
-    Sicherheits-Token neuerer Coppermine-Versionen), Namen der Felder."""
+    Sicherheits-Token neuerer Coppermine-Versionen), Namen der Felder.
+
+    Die Felder werden so zusammengestellt, wie ein Browser sie abschickt –
+    auch der Knopf, mit dem man abschickt: Coppermine wertet die Anmeldung
+    nur aus, wenn sein Name (meist "submitted") dabei ist. Manche Themes
+    nehmen dafür statt <input type="submit"> ein <button>
+    (morena-baccarin.org); auskommentierte Felder zählen nicht.
+    """
     soup = make_soup(html)
     for form in soup.find_all("form"):
         password = form.find("input", attrs={"type": re.compile("^password$", re.I)})
@@ -109,19 +116,39 @@ def parse_login_form(html: str, page_url: str) -> LoginForm | None:
                 break
         if user is None:
             continue
-        fields: dict[str, str] = {}
-        for field in form.find_all("input"):
-            name = field.get("name")
-            kind = (field.get("type") or "text").lower()
-            if not name or field is user or field is password:
-                continue
-            if kind == "checkbox":
-                fields[name] = field.get("value") or "1"    # "angemeldet bleiben" an
-            elif kind in ("hidden", "submit"):
-                fields[name] = field.get("value") or ""
         action = urljoin(page_url, form.get("action") or page_url)
-        return LoginForm(action, fields, user["name"], password["name"])
+        return LoginForm(action, _form_fields(form, user, password), user["name"], password["name"])
     return None
+
+
+def _form_fields(form, user, password) -> dict[str, str]:
+    """Die übrigen Felder des Formulars, wie ein Browser sie beim Abschicken mitgibt."""
+    fields: dict[str, str] = {}
+    pressed = False                           # nur der eine gedrückte Knopf geht mit
+    for field in form.find_all(["input", "button", "select", "textarea"]):
+        name = field.get("name")
+        if not name or field is user or field is password or field.has_attr("disabled"):
+            continue
+        tag = field.name
+        kind = (field.get("type") or ("submit" if tag == "button" else "text")).lower()
+        if tag == "button" or kind in ("submit", "image", "reset"):
+            if kind in ("submit", "image") and not pressed:
+                fields[name] = field.get("value") or ""
+                pressed = True
+        elif kind == "checkbox":
+            fields[name] = field.get("value") or "on"     # "angemeldet bleiben" an
+        elif kind == "radio":
+            if field.has_attr("checked"):
+                fields[name] = field.get("value") or "on"
+        elif tag == "select":
+            option = field.find("option", selected=True) or field.find("option")
+            if option is not None:
+                fields[name] = option.get("value", option.get_text(strip=True))
+        elif tag == "textarea":
+            fields[name] = field.get_text()
+        elif kind not in ("file",):
+            fields[name] = field.get("value") or ""       # hidden, text …
+    return fields
 
 
 class LoginClient:
