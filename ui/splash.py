@@ -4,8 +4,9 @@
 # (Projekt SplashScreenPython), das wie qt_controls_pyrs per pip installiert
 # ist — für die Entwicklung editierbar:  pip install -e ..\SplashScreenPython
 #
-# Das Video liegt im SplashScreenPython-Projekt unter assets\splashvid\.
-# AUTOBUILD.py packt es in die EXE; dort liegt es unter assets/splashvid/.
+# Video und Splash-Projekt liegen im Programm unter assets\splashvid\ (nicht in
+# git, zu groß); hergestellt werden sie mit SplashScreenStudio. AUTOBUILD.py
+# packt den Ordner assets in die EXE; dort liegt das Video unter assets/splashvid/.
 #
 # Text im Splash: Beim Start aus dem Quellcode zeichnet der Splash ihn zur
 # Laufzeit; er folgt der Fläche aus dem Splash-Projekt. In der EXE ist er von
@@ -16,29 +17,24 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-import qt_splash
 from PyQt6.QtWidgets import QWidget
 from qt_splash import SplashConfig, SplashLink, SplashScreen
 
 from core.build_info import BuildInfo
 from core.config import AppConfig
-from core.paths import is_frozen, resource_path
+from core.paths import PROJECT_DIR, resource_path
 
 SPLASH_VIDEO_NAME = "splash_ChristinaRicci.webp"
 # Neben dem Video liegt das Splash-Projekt: Fläche im Video (der Laufzeit-Text
-# folgt ihr), Schrift und Look für das Overlay. Angelegt im Splash Studio
-# (SplashScreenPython: python tools/splash_studio.py).
+# folgt ihr), Schrift und Look für das Overlay. Bearbeitet im Splash Studio
+# (SplashScreenStudio: splash-studio assets\splashvid\splash_ChristinaRicci.webp).
 SPLASH_PROJECT_NAME = "splash_ChristinaRicci.splash.json"
 # Ältere Tracking-Datei (ein Punkt statt der Fläche); gilt nur ohne Projekt.
 SPLASH_TRACKING_NAME = "splash_ChristinaRicci.track.json"
 
-# Projektordner von SplashScreenPython. Das Paket ist aus dessen src-Ordner
-# installiert: SplashScreenPython/src/qt_splash/__init__.py
-SPLASH_PROJECT_DIR = Path(qt_splash.__file__).resolve().parents[2]
-SPLASH_VIDEO_DIR = SPLASH_PROJECT_DIR / "assets" / "splashvid"
-
-# Ordner des Videos innerhalb der EXE
+# Ordner des Videos, relativ zum Programm – im Quellcode wie in der EXE
 BUNDLED_VIDEO_DIR = "assets/splashvid"
+SPLASH_VIDEO_DIR = PROJECT_DIR / BUNDLED_VIDEO_DIR
 
 # Wie oft das Video abgespielt wird: 0 = endlos, 1 = einmal, n = n-mal.
 SPLASH_LOOP_COUNT = 1
@@ -67,9 +63,8 @@ def splash_text(build_info: BuildInfo) -> SplashText:
 
 
 def splash_video_path() -> Path:
-    if is_frozen():
-        return resource_path(f"{BUNDLED_VIDEO_DIR}/{SPLASH_VIDEO_NAME}")
-    return SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME
+    """Im Projektordner bzw. in der EXE (resource_path kennt beide Fälle)."""
+    return resource_path(f"{BUNDLED_VIDEO_DIR}/{SPLASH_VIDEO_NAME}")
 
 
 def build_splash_config(config: AppConfig) -> SplashConfig:

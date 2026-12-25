@@ -15,10 +15,10 @@ from ui.splash import (
 )
 
 
-def test_splash_video_is_found_in_splash_project():
+def test_splash_video_is_in_the_program():
     path = splash_video_path()
     assert path.parts[-3:] == ("assets", "splashvid", SPLASH_VIDEO_NAME)
-    assert path.exists(), "qt_splash muss editierbar aus dem SplashScreenPython-Projekt installiert sein"
+    assert path.exists(), "Splash-Video fehlt in assets/splashvid (nicht in git, siehe README)"
     # Nur unter diesen Namen findet qt_splash Projekt und Tracking-Datei von selbst
     assert project_path(path).name == SPLASH_PROJECT_NAME
     assert sidecar_path(path).name == SPLASH_TRACKING_NAME
@@ -27,7 +27,7 @@ def test_splash_video_is_found_in_splash_project():
 def test_splash_project_is_ready_for_the_build():
     """AUTOBUILD rechnet den Text mit diesem Projekt ins Video; ohne Text und Look bricht der Build ab."""
     project_file = splash_video_path().with_name(SPLASH_PROJECT_NAME)
-    assert project_file.exists(), "Splash-Projekt fehlt – im Splash Studio anlegen (SplashScreenPython)"
+    assert project_file.exists(), "Splash-Projekt fehlt – im Splash Studio anlegen (SplashScreenStudio)"
     project = load_project(project_file)
     assert project.media == SPLASH_VIDEO_NAME
     assert {"text", "look"} <= set(project.sections)

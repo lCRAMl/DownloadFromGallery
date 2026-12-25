@@ -24,7 +24,6 @@ from core.paths import CONFIG_FILE_NAME
 from ui.splash import (
     BUNDLED_VIDEO_DIR,
     SPLASH_PROJECT_NAME,
-    SPLASH_TRACKING_NAME,
     SPLASH_VIDEO_DIR,
     SPLASH_VIDEO_NAME,
     splash_text,
@@ -248,19 +247,20 @@ def create_shortcut(app_name, target_exe, working_dir):
 # SPLASH: VIDEO, PROJEKT, OVERLAY
 # =========================
 
-def splash_files():
-    """Video und Splash-Projekt aus dem SplashScreenPython-Projekt; ohne Projekt die ältere Tracking-Datei."""
-    project = SPLASH_VIDEO_DIR / SPLASH_PROJECT_NAME
-    extra = project if project.exists() else SPLASH_VIDEO_DIR / SPLASH_TRACKING_NAME
-    return [SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME, extra]
+def check_splash_files():
+    """Video und Splash-Projekt liegen in assets/splashvid und kommen mit dem Ordner assets in die EXE."""
+    for path in (SPLASH_VIDEO_DIR / SPLASH_VIDEO_NAME, SPLASH_VIDEO_DIR / SPLASH_PROJECT_NAME):
+        if not path.exists():
+            print(f"⚠ Splash-Datei fehlt, Build ohne sie: {path}")
 
 
 def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=None, project=None):
     """Rechnet den Text des Splash ins Video, mit genau den Werten, die die EXE zeigt.
 
     Schreibt <video>.overlay.webp und <video>.overlay.json nach out_dir und gibt
-    beide Pfade zurück; die EXE bekommt sie neben das Video. Fehlt etwas (Projekt,
-    Text-/Look-Einstellungen, qt_splash.bake) oder passt etwas nicht, bricht der
+    beide Pfade zurück; die EXE bekommt sie neben das Video. Gerechnet wird mit
+    SplashScreenStudio (splash_studio.bake). Fehlt etwas (Projekt,
+    Text-/Look-Einstellungen, SplashScreenStudio) oder passt etwas nicht, bricht der
     Build ab (BuildAborted). Mit allow_no_overlay geht es ohne Overlay weiter;
     dann zeichnet der Splash den Text wie beim Start aus dem Quellcode selbst.
     """
@@ -276,13 +276,13 @@ def bake_splash_overlay(build_info, out_dir, *, allow_no_overlay=False, video=No
 
     try:
         from qt_splash import SplashConfig
-        from qt_splash.bake import TextContent
-        from qt_splash.bake.overlay import bake_overlay
+        from splash_studio.bake import TextContent
+        from splash_studio.bake.overlay import bake_overlay
     except ImportError as exc:
-        return give_up(f"Splash-Overlay: qt_splash.bake fehlt ({exc}) - pip install -r requirements-dev.txt")
+        return give_up(f"Splash-Overlay: SplashScreenStudio fehlt ({exc}) - pip install -r requirements-dev.txt")
     if not project.exists():
         return give_up(f"Splash-Overlay: Projekt fehlt: {project} - im Splash Studio anlegen "
-                       "(SplashScreenPython: python tools/splash_studio.py)")
+                       f"(splash-studio {video})")
 
     text = splash_text(build_info)
     content = TextContent(
@@ -340,11 +340,10 @@ def build_pyinstaller(exe_name, splash_overlay=()):
         if os.path.exists(source):
             cmd.append(f"--add-data={source}{os.pathsep}{target}")
 
-    for splash_file in [*splash_files(), *map(Path, splash_overlay)]:
-        if splash_file.exists():
-            cmd.append(f"--add-data={splash_file}{os.pathsep}{BUNDLED_VIDEO_DIR}")
-        else:
-            print(f"⚠ Splash-Datei fehlt, Build ohne sie: {splash_file}")
+    # Video und Projekt kommen mit assets; das Overlay dieses Builds daneben
+    check_splash_files()
+    for overlay_file in map(Path, splash_overlay):
+        cmd.append(f"--add-data={overlay_file}{os.pathsep}{BUNDLED_VIDEO_DIR}")
 
     # =========================
     # NACHGELADENE MODULE (von PyInstaller nicht erkannt)

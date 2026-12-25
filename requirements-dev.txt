@@ -4,7 +4,6 @@ pytest>=9
 pytest-qt>=4.5
 pyinstaller>=6.22
 pywin32>=311   # AUTOBUILD.py: Startmenü-Verknüpfung
-# AUTOBUILD.py: Splash-Text ins Video rechnen (qt_splash.bake), nicht in der EXE
-Pillow>=10
-opencv-python>=4.8
-numpy>=1.24
+# AUTOBUILD.py: Splash-Text ins Video rechnen, nicht in der EXE. Für die Entwicklung
+# editierbar darüber installieren: pip install -e ..\SplashScreenStudio --no-deps
+splash-screen-studio @ git+https://github.com/lCRAMl/SplashScreenStudio.git

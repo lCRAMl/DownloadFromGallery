@@ -6,6 +6,9 @@ __pycache__/
 # Lokale Einstellungen (zuletzt benutzte URL, Ordner, Proxy) — nie einchecken
 /config.ini
 
+# Splash-Video und -Projekt: zu groß für git, hergestellt mit SplashScreenStudio
+/assets/splashvid/
+
 # Wird von AUTOBUILD.py bei jedem Build erzeugt
 /build_version.py
 

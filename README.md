@@ -51,27 +51,27 @@ cd DownloadFromGallery
 pip install -r requirements-dev.txt
 ```
 
-Die beiden eigenen Pakete liegen als eigene Projekte neben diesem und werden
-für die Entwicklung editierbar installiert (Änderungen wirken sofort):
+Die eigenen Pakete liegen als eigene Projekte neben diesem und werden für die
+Entwicklung editierbar installiert (Änderungen wirken sofort):
 
 ```
-pip install -e ..\QtControlsPyRS          # qt_controls_pyrs: Bedienelemente
-pip install -e ..\SplashScreenPython      # qt_splash: Splash-Screen
+pip install -e ..\QtControlsPyRS                  # qt_controls_pyrs: Bedienelemente
+pip install -e ..\SplashScreenPython              # qt_splash: Splash-Screen
+pip install -e ..\SplashScreenStudio --no-deps    # nur für AUTOBUILD: Splash-Text ins Video rechnen
 ```
 
-Das Splash-Video `SplashScreenPython\assets\splashvid\splash_ChristinaRicci.webp`
-und das Splash-Projekt daneben (`splash_ChristinaRicci.splash.json`) werden
-über den Installationsort von `qt_splash` gefunden, brauchen also die
-editierbare Installation. Welches Video, steht in `ui/splash.py` (übernommen
-aus dem APIImageGenerator; beide Programme benutzen dasselbe Video und
-Projekt).
+Das Splash-Video `assets\splashvid\splash_ChristinaRicci.webp` und das
+Splash-Projekt daneben (`splash_ChristinaRicci.splash.json`) liegen im
+Programm, sind aber zu groß für git: In einem frischen Checkout dorthin
+kopieren. Welches Video, steht in `ui/splash.py` (übernommen aus dem
+APIImageGenerator; beide Programme benutzen dasselbe Video und Projekt).
 
 Das Projekt beschreibt die Fläche im Video (das Schild des Pokals) und wie der
-Text darauf aussieht (Schrift, Gravur, Licht). Bearbeitet wird es im Splash
-Studio von SplashScreenPython:
+Text darauf aussieht (Schrift, Gravur, Licht). Hergestellt und bearbeitet wird
+es mit [SplashScreenStudio](https://github.com/lCRAMl/SplashScreenStudio):
 
 ```
-python ..\SplashScreenPython\tools\splash_studio.py ..\SplashScreenPython\assets\splashvid\splash_ChristinaRicci.webp
+splash-studio assets\splashvid\splash_ChristinaRicci.webp
 ```
 
 Beim Start aus dem Quellcode zeichnet der Splash den Text zur Laufzeit; er
@@ -221,17 +221,17 @@ python AUTOBUILD.py
 
 Erzeugt `output/GalleryDownloader_<git-version>.exe`, kopiert die `config.ini`
 aus dem Projektordner daneben und legt eine Startmenü-Verknüpfung an. Die
-Version kommt aus `git describe --tags`. Das Splash-Video wird aus dem
-SplashScreenPython-Projekt in die EXE gepackt.
+Version kommt aus `git describe --tags`. Das Splash-Video kommt mit dem
+Ordner `assets` in die EXE.
 
 **Splash-Text im Video:** Vor PyInstaller rechnet `AUTOBUILD.py` den Text des
 Splash (Name, Version, Build-Zeit, Commit, genau wie ihn die EXE zeigt) mit
-dem Splash-Projekt auf das Schild im Video (`qt_splash.bake`, ca. 15–20 s)
+dem Splash-Projekt auf das Schild im Video (SplashScreenStudio, ca. 15–20 s)
 und packt das Ergebnis als Overlay neben das Video in die EXE. Das Video
 selbst bleibt unverändert.
 
 Geht das nicht (Projekt fehlt, keine Text-/Look-Einstellungen darin, Text
-passt nicht, `qt_splash.bake` nicht installiert), **bricht der Build ab**,
+passt nicht, SplashScreenStudio nicht installiert), **bricht der Build ab**,
 bevor etwas geschrieben wird. Ausprobieren ohne Build: im Splash Studio,
 Tab „Splash“, „Testlauf wie AUTOBUILD“ (F6). Bewusst ohne gerechneten Text
 bauen:
